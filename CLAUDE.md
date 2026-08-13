@@ -10,6 +10,7 @@ events and can reset the device.
 ## Project knowledge (read these)
 
 - `ai/plan.md` — what this milestone is and why each build decision was made
+- `ai/roadmap.md` — the staged plan from here to a configurable board + desktop app
 - `ai/tasks.md` — what is done and what is next
 - `ai/learnings.md` — SDK and hardware facts that cost time to establish; read
   before touching the build system

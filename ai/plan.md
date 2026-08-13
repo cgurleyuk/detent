@@ -36,7 +36,7 @@ Decisions, and why:
 
 ## Next milestones
 
-1. Hardware bring-up (see `tasks.md`) — this firmware exists to make that possible.
-2. USB HID: composite descriptors, keys to keycodes/macros.
-3. USB MIDI: encoders to CC, keys to notes.
-4. Configuration persisted in the spare flash (there is ~3.9 MB free).
+The full staged plan to a configurable board with a desktop app is in
+`roadmap.md`. In brief: bring-up → composite CDC+HID → hardcoded keymap →
+config-as-data + macros → MIDI → flash persistence → config protocol →
+desktop app.

@@ -19,9 +19,14 @@
 - Confirm XIP comes up at quad speed (W25Q32JVSSIQ factory QE bit is unverified)
 - Tune `MATRIX_SETTLE_US` if any key sticks or ghosts (20 us is calculated, not measured)
 
-## Later
+## Later (staged plan in roadmap.md)
+
+1. Composite CDC+HID device, zero behavior change (roadmap step 1)
+2. Hardcoded keymap — keys type, encoders do volume (step 2)
+3. Config-as-data + macros: the serializable config struct (step 3)
+4. MIDI mode: encoders → CC, keys → notes, runtime mode toggle (step 4)
+5. Config persistence in spare flash, versioned + CRC (step 5)
+6. Host config protocol over vendor HID reports (step 6)
+7. Desktop configurator app, Windows first (step 7)
 
 - Install picotool with libusb so `picotool load` / `reboot -f -u` work
-- USB HID: composite descriptors replacing plain `pico_stdio_usb`
-- USB MIDI on the encoders
-- Keymap/CC-map persistence in the spare flash
