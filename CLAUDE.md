@@ -33,8 +33,10 @@ fetches pico-sdk 2.3.0 via `pico_sdk_import.cmake`.
 Flash: hold BOOTSEL (or send `b` on the console) and copy the UF2 to `RPI-RP2`.
 The SDK-built picotool has `PICOTOOL_NO_LIBUSB=1` and cannot talk to devices.
 
-Console: `tio /dev/ttyACM0`. Not `cat` — the firmware gates output on DTR, which
-`cat` does not raise. Commands: `?` help, `s` state, `r` reset, `b` BOOTSEL.
+Console: `tio /dev/ttyACM0`, or PuTTY on Windows (it asserts DTR by default).
+Not `cat` — the firmware gates output on DTR, which `cat` does not raise. Note
+the board does not reach WSL2 without usbipd-win, and never open the port at 1200
+baud unless you want BOOTSEL. Commands: `?` help, `s` state, `r` reset, `b` BOOTSEL.
 
 ## Architecture
 

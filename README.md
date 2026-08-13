@@ -63,7 +63,11 @@ Output: `build/dev/detent_fw.uf2`.
 ## Flashing
 
 Hold BOOTSEL while plugging in (or send `b` on the console), then copy the UF2 to
-the `RPI-RP2` drive that appears.
+the `RPI-RP2` drive that appears. From WSL that drive is a Windows volume, so:
+
+```sh
+cp build/dev/detent_fw.uf2 /mnt/d/     # whichever letter RPI-RP2 gets
+```
 
 `picotool load` would be nicer, but the picotool the SDK builds for us is
 configured with `PICOTOOL_NO_LIBUSB=1` and cannot talk to devices. Installing
@@ -72,13 +76,40 @@ picotool 2.3.0 separately (built with libusb) makes `picotool load` and
 
 ## Using the console
 
+The firmware only prints while **DTR is asserted**, and buffers up to 64 events
+while nobody is attached (reporting the number dropped when you connect). That
+gating is deliberate: without it, an enumerated-but-unopened port would stall
+every write for 500 ms waiting on a host that is not reading.
+
+**Windows (PuTTY).** Works out of the box — PuTTY sets `DTR_CONTROL_ENABLE` by
+default, which many other Windows terminals do not. Find the port in Device
+Manager under "Ports (COM & LPT)", then:
+
+- Connection type: **Serial**
+- Serial line: `COM3` (whatever yours is), Speed: `115200`
+- Connection → Serial → Flow control: **None** or XON/XOFF, **not DSR/DTR**
+  (DSR/DTR turns DTR into a handshake line and the console stays silent)
+
+**Never set the speed to 1200.** That is the SDK's magic baud rate: opening the
+port at 1200 reboots the board into BOOTSEL. Handy on purpose, baffling by accident.
+
+Typed characters are not echoed — the commands below still work, you just will
+not see the keys you press.
+
+**Linux.**
+
 ```sh
 tio /dev/ttyACM0
 ```
 
-Use `tio`, `picocom`, `minicom`, or `screen` — **not** `cat`, which does not
-raise DTR. The firmware only prints while DTR is asserted, and buffers up to 64
-events while nobody is attached (reporting the number dropped when you connect).
+`picocom`, `minicom`, and `screen` are fine too — but **not** `cat`, which never
+raises DTR.
+
+**WSL.** USB devices do not reach WSL2 without
+[usbipd-win](https://github.com/dorssel/usbipd-win) (`usbipd attach --wsl
+--busid <id>`), so the board will not appear as `/dev/ttyACM0` in your dev shell
+by default. Building in WSL and running PuTTY on the Windows side is the path of
+least resistance.
 
 ```
 KEY  r1c2  DOWN   t=12483ms
