@@ -1,0 +1,4 @@
+CompileFlags:
+  CompilationDatabase: build/dev
+  Compiler: arm-none-eabi-gcc
+  Add: [-Wno-unknown-warning-option]
