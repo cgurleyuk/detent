@@ -65,4 +65,4 @@ timing).
 - Explicit source lists in `CMakeLists.txt`, never globs.
 - `-Wall -Wextra -Wshadow`, no `-Werror`: SDK and TinyUSB sources compile into
   our target and inherit our flags.
-- Commit messages: single line.
+- Commit messages: single line, no Co-Authored-By trailer.
