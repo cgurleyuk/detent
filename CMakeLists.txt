@@ -81,6 +81,7 @@ add_executable(detent_fw
     src/encoder.c
     src/events.c
     src/console.c
+    src/hid.c
     src/usb_descriptors.c
 )
 

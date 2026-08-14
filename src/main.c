@@ -1,9 +1,9 @@
 /*
  * detent -- 4x4 macro keypad + 2 rotary encoders on an RP2040.
  *
- * This build is the bring-up firmware: a composite USB device whose CDC
- * console reports every input event and can reset the board. The HID keyboard
- * interface enumerates but sends nothing yet; MIDI comes later.
+ * This build is a composite USB device: the CDC console reports every input
+ * event and can reset the board, and the HID interface types a hardcoded hex
+ * keymap while the encoders send volume. Macros-as-data and MIDI come later.
  *
  * Structure is deliberately boring: one core, one loop, two rate gates, no
  * interrupts and no timers. Scanning stays on the main loop so that printing --
@@ -14,6 +14,7 @@
 #include "board_pins.h"
 #include "console.h"
 #include "encoder.h"
+#include "hid.h"
 #include "matrix.h"
 
 #include "pico/stdlib.h"
@@ -45,6 +46,7 @@ int main(void) {
     matrix_init();
     encoder_init();
     console_init();
+    hid_init();
 
     absolute_time_t next_encoder = make_timeout_time_us(ENCODER_POLL_PERIOD_US);
     absolute_time_t next_matrix = make_timeout_time_us(MATRIX_SCAN_PERIOD_US);
@@ -56,6 +58,9 @@ int main(void) {
         if (due(&next_matrix, MATRIX_SCAN_PERIOD_US)) {
             matrix_scan();
         }
+        /* Before console_task(): keystrokes leave before the console gets a
+         * chance to stall the loop on a stuffed CDC port. */
+        hid_task();
         console_task();
     }
 }

@@ -16,6 +16,8 @@
  *   - usbd_app_driver_get_cb      (registers the reset interface class driver)
  */
 
+#include "usb_descriptors.h"
+
 #include "pico/unique_id.h"
 #include "pico/usb_reset.h"
 #include "tusb.h"
@@ -68,16 +70,7 @@ static_assert(USBD_ITF_RPI_RESET == PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF,
 #define USBD_STR_HID       (0x05)
 #define USBD_STR_RPI_RESET (0x06)
 
-/*
- * HID report IDs. Consumer control is declared now, while nothing sends, so
- * that step 2 (keys type, encoders do volume) is pure code with no descriptor
- * change -- any enumeration breakage is debugged in this step.
- */
-enum {
-    USBD_REPORT_ID_KEYBOARD = 1,
-    USBD_REPORT_ID_CONSUMER = 2,
-};
-
+/* Report IDs live in usb_descriptors.h, shared with the sender in hid.c. */
 static const uint8_t usbd_hid_report_desc[] = {
     TUD_HID_REPORT_DESC_KEYBOARD(HID_REPORT_ID(USBD_REPORT_ID_KEYBOARD)),
     TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(USBD_REPORT_ID_CONSUMER)),
