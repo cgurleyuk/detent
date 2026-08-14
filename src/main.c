@@ -1,8 +1,9 @@
 /*
  * detent -- 4x4 macro keypad + 2 rotary encoders on an RP2040.
  *
- * This build is the bring-up firmware: it reports every input event over USB
- * CDC and can reset itself over USB. No HID, no MIDI yet.
+ * This build is the bring-up firmware: a composite USB device whose CDC
+ * console reports every input event and can reset the board. The HID keyboard
+ * interface enumerates but sends nothing yet; MIDI comes later.
  *
  * Structure is deliberately boring: one core, one loop, two rate gates, no
  * interrupts and no timers. Scanning stays on the main loop so that printing --

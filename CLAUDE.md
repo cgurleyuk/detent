@@ -4,8 +4,9 @@
 
 Firmware for `detent`: a custom 4x4 macro keypad with two rotary encoders on an
 RP2040, intended to end up as a USB HID macro pad and MIDI controller. What
-exists today is the bring-up firmware — a USB CDC console that reports input
-events and can reset the device.
+exists today is the bring-up firmware — a composite USB device: a CDC console
+that reports input events and can reset the device, plus a HID keyboard
+interface that enumerates but sends nothing yet.
 
 ## Project knowledge (read these)
 
@@ -53,9 +54,13 @@ Scanners never print. They push into a 64-entry ring (`src/events.c`) that
 when a connected host stops reading. That is also why nothing runs in interrupt
 context: `printf` from an IRQ would deadlock on the stdio mutex.
 
+The one IRQ in play is SDK-owned: `pico_stdio_usb` services `tud_task()` from a
+low-priority interrupt. *Our* code still never runs in interrupt context.
+
 Hardware description lives in exactly two places: `boards/detent.h` (flash,
 platform — consumed by the SDK before `project()`) and `src/board_pins.h` (pins,
-timing).
+timing). USB identity lives in `src/usb_descriptors.c` (descriptors) and
+`src/detent_tusb_config.h` (TinyUSB config).
 
 ## Conventions
 

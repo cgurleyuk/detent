@@ -18,9 +18,9 @@ Decisions, and why:
   FetchContent pulls *every* submodule (tinyusb, lwip, mbedtls, btstack, cyw43),
   not just tinyusb. `.deps/` is shared between presets so it is paid once.
 - **`pico_stdio_usb` (CDC) rather than hand-written TinyUSB descriptors.** ~50
-  lines of USB code for now. Moving to a composite CDC+HID+MIDI device later is a
-  contained change: a `tusb_config.h` and a descriptor set, with the input code
-  untouched.
+  lines of USB code for this milestone. The bet was that moving to a composite
+  device later would be a contained change — and it was: roadmap step 1 swapped
+  the descriptors without touching the input code (see below).
 - **Polling, no interrupts and no timers.** `printf` from an IRQ would deadlock on
   the stdio mutex, and `stdio_usb_out_chars` blocks up to 500 ms when a connected
   host stops draining. Keeping everything on the main loop makes that a
@@ -33,6 +33,26 @@ Decisions, and why:
   a row can only be pulled up through a diode from a high column.
 - **Flat structure, no host test suite.** The user's call — this is small enough
   that hardware is the real test.
+
+## Composite USB device (roadmap step 1, done)
+
+The SDK's default CDC-only descriptors are replaced with our own descriptor set
+plus a TinyUSB config; `pico_stdio_usb` stays as the USB runtime. Decisions, and
+why:
+
+- **The compile-definition seam, not linking `tinyusb_device`.**
+  `PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0` swaps in `src/usb_descriptors.c`,
+  and `CFG_TUSB_CONFIG_FILE` injects `src/detent_tusb_config.h`, while
+  `pico_stdio_usb` keeps owning `tusb_init()`, the background `tud_task()` IRQ,
+  and every reset path (1200-baud touch, `picotool reboot`). Linking
+  `tinyusb_device` directly would have silently disabled all of that.
+- **Both HID report IDs (keyboard = 1, consumer control = 2) declared while the
+  interface still sends nothing**, so step 2 is pure code with no descriptor
+  change — any enumeration breakage is known to be this step's.
+
+The sharp edges (what `CFG_TUSB_CONFIG_FILE` must not define, the
+`PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` default, Windows descriptor caching)
+are recorded in `learnings.md`.
 
 ## Next milestones
 

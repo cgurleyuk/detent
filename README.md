@@ -3,9 +3,10 @@
 Firmware for `detent`, a custom 4x4 macro keypad with two rotary encoders,
 built around an RP2040.
 
-This is the bring-up firmware: it enumerates as a USB serial device, prints every
-key and encoder event, and can reset itself over USB. HID macros and USB-MIDI
-come later.
+This is the bring-up firmware: a composite USB device whose serial console
+prints every key and encoder event and can reset the board, plus a HID keyboard
+interface that enumerates but sends nothing yet. Actual keystrokes, macros, and
+USB-MIDI come with the next roadmap steps.
 
 ## Hardware
 
@@ -27,7 +28,7 @@ the SDK) and `src/board_pins.h` (pins and scan timing).
 ## Layout
 
 ```
-CMakeLists.txt          SDK import, board selection, the single firmware target
+CMakeLists.txt          SDK import, board selection, firmware target, USB seam
 CMakePresets.json       dev / release, building into build/<preset>/
 pico_sdk_import.cmake   verbatim from pico-sdk 2.3.0
 boards/detent.h         board header: 4 MB flash, W25Q boot2, no LED, no UART
@@ -37,6 +38,8 @@ src/matrix.{c,h}        column-drive matrix scan with per-key debounce
 src/encoder.{c,h}       quadrature decode and switch debounce
 src/events.{c,h}        event ring between the scanners and the console
 src/console.{c,h}       USB CDC output and single-key commands
+src/usb_descriptors.c   composite USB descriptors: CDC + HID + reset interface
+src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
 scripts/check.sh        configure + build both presets
 ai/                     project knowledge (plan, tasks, learnings)
 ```
