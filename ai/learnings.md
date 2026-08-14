@@ -108,6 +108,30 @@ by reading its CMake and headers, unless marked otherwise.
   the old layout may need its stale device entries uninstalled (Device Manager,
   show hidden devices) before it enumerates cleanly.
 
+## HID send side
+
+- **TinyUSB calls from the main loop must mask IRQs.** `pico_stdio_usb` runs
+  `tud_task()` from a low-priority IRQ behind `stdio_usb_mutex` — which is
+  `static` in `stdio_usb.c`, so application code cannot take it. Our send path
+  (`tud_hid_report` → `usbd_edpt_claim`) and the CDC driver inside `tud_task()`
+  both lock TinyUSB's `_usbd_mutex` (a real mutex: `OSAL_MUTEX_REQUIRED` is 1
+  under `OPT_OS_PICO`). If the IRQ preempts the main loop mid-claim, it blocks
+  forever on a mutex owned by the thread it interrupted. Hence `hid_send()`
+  wraps ready-check + report in `save_and_disable_interrupts()`.
+- **`tud_hid_report_complete_cb` runs inside `tud_task()`** — IRQ context here —
+  so it cannot be used for pacing without breaking the no-interrupt-context
+  rule. Poll `tud_hid_ready()` instead: it is `tud_mounted() && !tud_suspended()
+  && IN endpoint free`, one gate for everything, and the endpoint-busy half
+  paces sends to the 1 ms bInterval with no timer.
+- **Consumer control is one 16-bit usage per report** (`TUD_HID_REPORT_DESC_CONSUMER`:
+  report count 1, size 16). A volume detent costs two reports: the usage
+  (0x00E9 increment / 0x00EA decrement), then 0x0000 as release. At 1 ms per
+  report that drains ~500 detents/s — a flicked 20-detent EC11 peaks around 200.
+- **Remote wakeup would need a descriptor change**: our `TUD_CONFIG_DESCRIPTOR`
+  passes attribute 0, so `TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP` is not advertised
+  and `tud_remote_wakeup()` would be refused. While suspended, `tud_hid_ready()`
+  is simply false and reports wait; a key press cannot wake the host.
+
 ## Hardware notes
 
 - Diode cathodes face the rows, so columns must be the driven side. Unselected

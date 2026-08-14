@@ -4,9 +4,9 @@
 
 Firmware for `detent`: a custom 4x4 macro keypad with two rotary encoders on an
 RP2040, intended to end up as a USB HID macro pad and MIDI controller. What
-exists today is the bring-up firmware — a composite USB device: a CDC console
-that reports input events and can reset the device, plus a HID keyboard
-interface that enumerates but sends nothing yet.
+exists today is a usable macro pad with a compile-time keymap: the keys type
+hex digits, the encoders send volume, and the CDC console reports input events
+and can reset the device.
 
 ## Project knowledge (read these)
 
@@ -47,6 +47,8 @@ interrupts and no timers:
 
 - `encoder_poll()` every 250 us — fast enough that a hard flick cannot outrun it
 - `matrix_scan()` every 1 ms
+- `hid_task()` every iteration — keyboard/volume reports diffed against state,
+  paced by the IN endpoint, never prints
 - `console_task()` every iteration
 
 Scanners never print. They push into a 64-entry ring (`src/events.c`) that

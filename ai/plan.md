@@ -54,6 +54,25 @@ The sharp edges (what `CFG_TUSB_CONFIG_FILE` must not define, the
 `PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` default, Windows descriptor caching)
 are recorded in `learnings.md`.
 
+## Hardcoded keymap (roadmap step 2, done)
+
+The deliberately boring layer over step 1: `src/hid.c` with a `const` keymap
+(hex digits `0`..`f` for bring-up) and a `hid_task()` in the main loop. Zero
+descriptor changes, as designed. Decisions, and why:
+
+- **Keyboard reports are state-diffed, not event-driven.** `hid_task()` builds
+  the 6KRO report from `matrix_state()` and diffs against the last accepted
+  report. Self-healing (a failed send retries next iteration), no queue — and
+  it must not consume the event ring, whose only consumer is the DTR-gated
+  console: keys have to type with no terminal attached.
+- **Encoders fold into one volume accumulator** via `encoder_position()`
+  diffing, clamped to ±8 so a stalled host does not bank a tail of volume
+  ticks. Both encoders do volume for now; step 3 differentiates them as data.
+- **Sends are IRQ-masked and paced by polling `tud_hid_ready()`.** The SDK
+  services `tud_task()` from an IRQ that can deadlock against our TinyUSB
+  calls, and the completion callback runs in that IRQ context — details in
+  `learnings.md`, "HID send side".
+
 ## Next milestones
 
 The full staged plan to a configurable board with a desktop app is in
