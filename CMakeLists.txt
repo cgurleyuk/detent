@@ -81,6 +81,7 @@ add_executable(detent_fw
     src/encoder.c
     src/events.c
     src/console.c
+    src/usb_descriptors.c
 )
 
 target_include_directories(detent_fw PRIVATE src)
@@ -89,6 +90,28 @@ target_include_directories(detent_fw PRIVATE src)
 # into this target and inherit these flags, so anything stricter (-Wconversion,
 # -Wundef) produces pages of warnings from code we do not own.
 target_compile_options(detent_fw PRIVATE -Wall -Wextra -Wshadow)
+
+# Composite-device seam: pico_stdio_usb keeps owning all USB runtime --
+# tusb_init(), the background tud_task() IRQ, CDC stdio, both reset paths --
+# and only the descriptors and TinyUSB feature config are ours. Deliberately
+# NOT linking tinyusb_device: that defines LIB_TINYUSB_DEVICE, which flips
+# stdio_usb into "application owns TinyUSB" mode (no tusb_init, no IRQ task,
+# every PICO_ENABLE_USB_RESET_* default zeroed).
+target_compile_definitions(detent_fw PRIVATE
+    # Compiles the SDK's stdio_usb_descriptors.c to an empty unit so that
+    # src/usb_descriptors.c replaces it. The safety net is the linker:
+    # forgetting either side fails on duplicate or missing tud_descriptor_*.
+    PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0
+    # tusb_option.h includes this INSTEAD of pico_stdio_usb's tusb_config.h,
+    # so the file must be complete, not a delta. Found via the src include dir.
+    CFG_TUSB_CONFIG_FILE="detent_tusb_config.h"
+    # Which interface the MS OS 2.0 descriptor points Windows' WinUSB at.
+    # Silently defaults to 2 (usb_reset_config.h), but HID sits at 2 here and
+    # the reset interface at 3. Wrong value = WinUSB binds to the HID
+    # interface: keyboard dead on Windows while Linux looks fine.
+    # usb_descriptors.c static_asserts this against the descriptor table.
+    PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF=3
+)
 
 target_link_libraries(detent_fw PRIVATE
     pico_stdlib         # hardware_gpio, pico_time, pico_stdio, pico_runtime, ...
@@ -102,7 +125,7 @@ pico_enable_stdio_usb(detent_fw 1)
 pico_enable_stdio_uart(detent_fw 0)
 
 pico_set_program_name(detent_fw "detent")
-pico_set_program_description(detent_fw "4x4 matrix + 2x EC11 USB CDC console")
+pico_set_program_description(detent_fw "4x4 matrix + 2x EC11, USB CDC console + HID")
 pico_set_program_version(detent_fw "0.1.0")
 
 # Generates the .uf2 (and .bin/.dis). Needs picotool, which is fetched and built

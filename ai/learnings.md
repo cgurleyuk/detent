@@ -69,6 +69,45 @@ by reading its CMake and headers, unless marked otherwise.
   Hence the event ring, and hence no `printf` in interrupt context — `stdio.c`
   takes a blocking mutex and calls `tud_task()` inline.
 
+## Composite device (custom descriptors)
+
+- **The custom-descriptor seam is compile definitions, not linking `tinyusb_device`.**
+  `PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0` + `CFG_TUSB_CONFIG_FILE="..."` keeps
+  `pico_stdio_usb` owning `tusb_init()`, the IRQ-driven `tud_task()` and both
+  reset paths. Linking `tinyusb_device` instead defines `LIB_TINYUSB_DEVICE`,
+  which zeroes `PICO_STDIO_USB_ENABLE_TINYUSB_INIT`, `..._IRQ_BACKGROUND_TASK`
+  and every `PICO_ENABLE_USB_RESET_*` default — "application owns everything"
+  mode. `hid_device.c` is compiled into the target regardless (via
+  `tinyusb_device_base`); `CFG_TUD_HID 1` is all it takes to activate it.
+- **`CFG_TUSB_CONFIG_FILE` replaces the SDK's `tusb_config.h`, never augments it** —
+  the replacement must be complete, but must NOT define `CFG_TUSB_OS` /
+  `CFG_TUSB_MCU` / `CFG_TUSB_DEBUG`, which arrive as compile definitions from
+  TinyUSB's `family.cmake`. And it needs the legacy `CFG_TUSB_RHPORT0_MODE
+  (OPT_MODE_DEVICE)` spelling, not just `CFG_TUD_ENABLED`: `stdio_usb.c` calls
+  the argument-less `tusb_init()`, whose compatibility shim static_asserts on
+  `CFG_TUSB_RHPORT0_MODE`.
+- **`PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` silently defaults to 2** when
+  `LIB_TINYUSB_DEVICE` is undefined (`pico/usb_reset_config.h`). It tells
+  Windows which interface gets WinUSB; if it drifts from the actual reset
+  interface number, WinUSB binds to whatever sits there (here: the HID
+  keyboard) — broken on Windows only, Linux looks fine. Pin it in CMake and
+  static_assert it against the descriptor table. Paired rule: `bcdUSB` must be
+  0x0210 iff the MS OS 2.0 BOS descriptor is enabled, 0x0200 otherwise —
+  either mismatch breaks Windows enumeration.
+- **stdio_usb is hardwired to CDC instance 0** (the single-port `tud_cdc_*`
+  aliases), and TinyUSB numbers instances in descriptor order — the console CDC
+  must stay the first CDC function forever, including when MIDI lands.
+- **`pico_usb_reset` owns four callbacks**: `tud_cdc_line_coding_cb` (1200-baud
+  touch), `tud_descriptor_bos_cb`, `tud_vendor_control_xfer_cb` (MS OS 2.0),
+  `usbd_app_driver_get_cb` (reset class driver). Defining any of them in
+  application code silently breaks a reset path. Related: `CFG_TUD_VENDOR` must
+  stay 0, because TinyUSB's vendor class also defines
+  `tud_vendor_control_xfer_cb`.
+- Windows caches a composite device's interface layout per VID/PID. After
+  changing the interface set under the same 0x2E8A:0x000A, a machine that saw
+  the old layout may need its stale device entries uninstalled (Device Manager,
+  show hidden devices) before it enumerates cleanly.
+
 ## Hardware notes
 
 - Diode cathodes face the rows, so columns must be the driven side. Unselected
