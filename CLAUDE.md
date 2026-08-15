@@ -4,9 +4,10 @@
 
 Firmware for `detent`: a custom 4x4 macro keypad with two rotary encoders on an
 RP2040, intended to end up as a USB HID macro pad and MIDI controller. What
-exists today is a usable macro pad with a compile-time keymap: the keys type
-hex digits, the encoders send volume, and the CDC console reports input events
-and can reset the device.
+exists today is a usable macro pad whose behavior is a pure function of one
+serializable config struct — keycodes, consumer usages and macros — still
+compile-time initialized. The CDC console reports input events, dumps the
+config, and can reset the device.
 
 ## Project knowledge (read these)
 
@@ -47,8 +48,10 @@ interrupts and no timers:
 
 - `encoder_poll()` every 250 us — fast enough that a hard flick cannot outrun it
 - `matrix_scan()` every 1 ms
-- `hid_task()` every iteration — keyboard/volume reports diffed against state,
-  paced by the IN endpoint, never prints
+- `actions_task()` every iteration — input edges looked up in the config and
+  turned into HID intent, plus one step of the macro player, never prints
+- `hid_task()` every iteration — one report, diffed against the last the host
+  accepted, paced by the IN endpoint, never prints
 - `console_task()` every iteration
 
 Scanners never print. They push into a 64-entry ring (`src/events.c`) that
@@ -63,6 +66,13 @@ Hardware description lives in exactly two places: `boards/detent.h` (flash,
 platform — consumed by the SDK before `project()`) and `src/board_pins.h` (pins,
 timing). USB identity lives in `src/usb_descriptors.c` (descriptors) and
 `src/detent_tusb_config.h` (TinyUSB config).
+
+Behavior lives in `src/config.c` — one table, and the only file to edit to
+change what a key does. `src/config.h` defines the struct and is also the flash
+format (step 5) and the protocol payload (step 6): keep it free of SDK includes,
+POD, naturally aligned, and under 4096 bytes, and let the `static_assert`s at
+the bottom catch anything that moves. `src/hid.c` is transport only — no policy,
+and the only file that calls TinyUSB.
 
 ## Conventions
 

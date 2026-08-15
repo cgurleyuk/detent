@@ -3,11 +3,17 @@
 Firmware for `detent`, a custom 4x4 macro keypad with two rotary encoders,
 built around an RP2040.
 
-The firmware is a composite USB device: the 16 keys type a hardcoded hex keymap
-(`0`-`9`, `a`-`f`), either encoder works as a volume knob, and the serial
-console still prints every input event and can reset the board. The keymap is
-compile-time for now — macros-as-data, MIDI, and host-side configuration come
-with the next roadmap steps.
+The firmware is a composite USB device. Everything it does is described by one
+serializable config struct: per-input actions (keycode, consumer usage, or
+macro) plus 16 macro slots. Today that config is compile-time — `src/config.c`
+is the single table you edit — but it is already laid out to become the flash
+image and the wire format for host-side configuration.
+
+Out of the box: keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a macro that types
+"detent", encoder 0 is a volume knob, encoder 1 skips tracks, and the shaft
+switches mute and play/pause. The serial console prints every input event, dumps
+the config, and can reset the board. MIDI, flash persistence, and the host
+protocol come with the next roadmap steps.
 
 ## Hardware
 
@@ -39,7 +45,10 @@ src/matrix.{c,h}        column-drive matrix scan with per-key debounce
 src/encoder.{c,h}       quadrature decode and switch debounce
 src/events.{c,h}        event ring between the scanners and the console
 src/console.{c,h}       USB CDC output and single-key commands
-src/hid.{c,h}           keymap and HID report generation (keyboard + volume)
+src/config.h            the config struct: wire/flash layout, with layout asserts
+src/config.c            the default config -- the one table you edit
+src/actions.{c,h}       config -> HID intent: input edges and the macro player
+src/hid.{c,h}           HID transport: composed report, consumer queue, sending
 src/usb_descriptors.c   composite USB descriptors: CDC + HID + reset interface
 src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
 scripts/check.sh        configure + build both presets
@@ -128,7 +137,8 @@ Commands:
 | key | effect |
 |---|---|
 | `?` | help |
-| `s` | current state: keys held, encoder positions |
+| `s` | current state: keys held, encoder positions and switches, drop counters |
+| `d` | dump the active config: every action, plus macro slot lengths |
 | `r` | reset the device |
 | `b` | reboot into BOOTSEL for reflashing |
 

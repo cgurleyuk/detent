@@ -73,9 +73,57 @@ descriptor changes, as designed. Decisions, and why:
   calls, and the completion callback runs in that IRQ context — details in
   `learnings.md`, "HID send side".
 
+## Config as data + macros (roadmap step 3, done)
+
+The load-bearing step: device behavior stops living in code and becomes a pure
+function of `detent_config_t` (`src/config.h`). Steps 5, 6 and 7 are each a thin
+layer over that same struct, so its layout is decided here and inherited
+everywhere. Decisions, and why:
+
+- **The struct is designed as a wire format first, a runtime model second.**
+  `src/config.h` includes nothing from the SDK or TinyUSB, so a host tool can
+  compile it verbatim. POD, naturally aligned (no `packed` — on Cortex-M0+ a
+  packed member compiles to byte-wise access and its address is not safely
+  takeable), no bitfields, no enum-typed members. `static_assert`s on `sizeof`
+  and four `offsetof`s are the actual test for the file: a silent layout change
+  fails the build instead of corrupting a flash image later.
+- **Fixed macro slots (16 x 32 steps), not a packed pool with (offset, length).**
+  Wastes a little flash on short macros and buys three things worth more: a host
+  editor rewrites a slot in place with no compaction, the protocol payload is
+  fixed-length, and the whole config is 2176 bytes — one 4 KB flash sector with
+  room for step 5's header and CRC.
+- **The active config is a RAM copy from the first commit**, even though nothing
+  writes to it yet. 2.2 KB of 264 KB, and it is the entire seam for what comes
+  next: step 5 makes `config_init()` try flash and fall back to the defaults,
+  step 6 has the host write into that buffer. Neither touches a line outside
+  `config.c`.
+- **MIDI and mode-switch action values are reserved but unimplemented.** Step 4
+  fills them in without renumbering anything a host may already have stored.
+- **`hid.c` lost all policy and became transport.** It owns the composed report
+  and the consumer queue and is still the only file that calls TinyUSB (the
+  `save_and_disable_interrupts()` rule is unchanged). `actions.c` owns the
+  config-to-intent mapping and the macro player.
+- **Two report layers, macro keys placed first.** A macro plays while physical
+  keys may be held, and both must appear in one 6KRO report; filling macro
+  keycodes before live ones stops six held keys from starving a macro
+  mid-flight. Duplicate usages are de-duplicated — a macro tapping `3` while `3`
+  is held would otherwise emit a malformed report.
+- **The macro player advances only when `hid_idle()`.** Without that gate, two
+  steps inside one endpoint interval collapse into a single diff and the host
+  never sees the first — see `learnings.md`, "Macros and the report diff". The
+  same gate is what paces the player to the 1 ms `bInterval` with no timer.
+- **`MACRO_DELAY` is a deadline, not a sleep**, and a finished macro releases
+  everything it still holds, so a config missing a `MACRO_RELEASE` cannot leave
+  a modifier stuck down.
+- **Encoder rotation bound to a keycode routes through the player** as a
+  one-step inline macro. A detent has no release edge, so the key must be
+  tapped, and a tap is a two-report sequence that only the player can pace.
+
+Costs, measured against step 2: +4608 bytes of flash (2176 of it the `const`
+default config) and +2328 bytes of RAM (2176 of it the active copy).
+
 ## Next milestones
 
 The full staged plan to a configurable board with a desktop app is in
-`roadmap.md`. In brief: bring-up → composite CDC+HID → hardcoded keymap →
-config-as-data + macros → MIDI → flash persistence → config protocol →
-desktop app.
+`roadmap.md`. Remaining: MIDI mode → flash persistence → config protocol →
+desktop app. Each is a layer over the step-3 struct rather than a change to it.

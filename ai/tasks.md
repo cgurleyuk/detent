@@ -18,6 +18,12 @@
   volume, all sends IRQ-masked against the background `tud_task()` (see
   learnings.md "HID send side"). Encoder switches intentionally have no HID
   action — their physical existence is unverified
+- Config as data + macros (roadmap step 3): `detent_config_t` in `src/config.h`
+  with layout `static_assert`s, the default table in `src/config.c`, dispatch
+  and the macro player in `src/actions.c`, and `src/hid.c` reduced to transport
+  (composed report over a live layer + a macro layer, plus a consumer queue).
+  Encoders are now differentiated as data (enc0 volume, enc1 track) and the
+  shaft switches have actions. Console gained `d` (dump config)
 
 ## Next (on hardware)
 
@@ -38,12 +44,25 @@
 - Regression while typing: console event stream and `s`/`r`/`b` still work with
   the HID traffic flowing
 - Press both encoder shafts and watch the console for `ENC SW` events — records
-  whether the switches physically exist (they have no HID action either way;
-  the answer feeds the step-3 config model)
+  whether the switches physically exist. They now also fire mute / play-pause,
+  so the HID side is the same test
+
+Step 3 (config as data + macros):
+
+- `d` dumps the default table and matches `src/config.c`
+- `r3c3` types `detent` + Enter once per press, no repeat while held, no stuck
+  modifiers — and the repeated `t` proves steps are not being coalesced
+- Hold a key *while* the macro plays: both appear, the macro is not starved,
+  everything releases cleanly
+- Mash `r3c3`: macros queue and play in order; overflow shows in `s` as a drop
+  count rather than hanging
+- Temporarily add a 500 ms `MACRO_DELAY` step and confirm the console event
+  stream keeps flowing with correct timestamps during it — the delay must not
+  block the scan loop
+- enc0 changes volume, enc1 skips tracks (proves the encoders are data now)
 
 ## Later (staged plan in roadmap.md)
 
-3. Config-as-data + macros: the serializable config struct (step 3)
 4. MIDI mode: encoders → CC, keys → notes, runtime mode toggle (step 4)
 5. Config persistence in spare flash, versioned + CRC (step 5)
 6. Host config protocol over vendor HID reports (step 6)

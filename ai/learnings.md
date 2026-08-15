@@ -127,10 +127,51 @@ by reading its CMake and headers, unless marked otherwise.
   report count 1, size 16). A volume detent costs two reports: the usage
   (0x00E9 increment / 0x00EA decrement), then 0x0000 as release. At 1 ms per
   report that drains ~500 detents/s — a flicked 20-detent EC11 peaks around 200.
+- **Macros and the report diff.** The keyboard report is state-diffed against
+  the last one the endpoint *accepted*, so two state changes made between sends
+  coalesce into one — a macro that taps `t`, releases, and taps `t` again inside
+  a single 1 ms interval reaches the host as one keypress, or none. Hence the
+  macro player advances a step only when `hid_idle()` (composed report == last
+  accepted, consumer queue empty, no release owed). That gate doubles as the
+  player's clock: it is false until the endpoint takes the report, so steps run
+  at the `bInterval` with no timer. A corollary for step 6: any future injected
+  input has to go through the same gate, not straight into the report.
+- **A duplicate usage in one keyboard report is malformed.** With two layers
+  (held keys and a running macro) the same keycode can legitimately arrive from
+  both, so `compose()` de-duplicates.
 - **Remote wakeup would need a descriptor change**: our `TUD_CONFIG_DESCRIPTOR`
   passes attribute 0, so `TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP` is not advertised
   and `tud_remote_wakeup()` would be refused. While suspended, `tud_hid_ready()`
   is simply false and reports wait; a key press cannot wake the host.
+
+## Config layout
+
+`detent_config_t` (`src/config.h`) is simultaneously the runtime model, the
+future flash image and the future protocol payload, so it is written to
+serialization rules rather than convenience ones.
+
+- **`config.h` must stay free of SDK and TinyUSB includes.** A host tool has to
+  compile it verbatim; `config.c` is where `tusb.h` and the keycode constants
+  live.
+- **No `__attribute__((packed))`.** On Cortex-M0+ a packed member compiles to
+  byte-wise loads, and taking its address is not safe — both bad for something a
+  flash write and a `memcpy`-based protocol pass around. Natural alignment plus
+  `static_assert` on `sizeof`/`offsetof` gives the same guarantee with none of
+  the cost. Also no bitfields, and no enum-typed members: an enum's underlying
+  type is implementation-defined.
+- **Little-endian is assumed, not byte-swapped.** RP2040 is LE and so is every
+  host this will talk to; the protocol inherits the assumption.
+- **The layout asserts are the test for the file.** There is no host test suite,
+  so `static_assert(sizeof(detent_config_t) == 2176)` plus the `offsetof`s are
+  what catch a field that silently moved.
+- **It must stay under 4096 bytes** — one RP2040 flash sector, so step 5 is a
+  single erase + program with room for a header and CRC. Fixed-size macro slots
+  are what keep it there (2176 bytes today).
+- **Grow it through `reserved`**, which is zeroed, so an old image reads new
+  fields as "off". Bump `CONFIG_VERSION` only when an existing field changes
+  meaning; appending does not need it.
+- **`MACRO_END` and `ACTION_NONE` are both 0** so erased flash and a zeroed
+  buffer are valid, inert config rather than something to special-case.
 
 ## Hardware notes
 
