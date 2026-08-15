@@ -3,17 +3,20 @@
 Firmware for `detent`, a custom 4x4 macro keypad with two rotary encoders,
 built around an RP2040.
 
-The firmware is a composite USB device. Everything it does is described by one
-serializable config struct: per-input actions (keycode, consumer usage, or
-macro) plus 16 macro slots. Today that config is compile-time — `src/config.c`
-is the single table you edit — but it is already laid out to become the flash
-image and the wire format for host-side configuration.
+The firmware is a composite USB device: CDC console, HID keyboard, and USB-MIDI.
+Everything it does is described by one serializable config struct: per-input
+actions (keycode, consumer usage, macro, MIDI note, MIDI CC, or mode switch) in
+two binding layers, plus 16 macro slots. Today that config is compile-time —
+`src/config.c` is the single table you edit — but it is already laid out to
+become the flash image and the wire format for host-side configuration.
 
-Out of the box: keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a macro that types
-"detent", encoder 0 is a volume knob, encoder 1 skips tracks, and the shaft
-switches mute and play/pause. The serial console prints every input event, dumps
-the config, and can reset the board. MIDI, flash persistence, and the host
-protocol come with the next roadmap steps.
+Out of the box, in mode 0 (HID): keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a
+macro that types "detent", encoder 0 is a volume knob, encoder 1 skips tracks,
+and encoder 0's shaft switch mutes. In mode 1 (MIDI): the keys play a chromatic
+run from C3, the encoders drive CC 16 and CC 17, and encoder 0's switch is a
+sustain pedal. Encoder 1's switch flips between the two, as does `m` on the
+console. Flash persistence and the host protocol come with the next roadmap
+steps.
 
 ## Hardware
 
@@ -47,9 +50,10 @@ src/events.{c,h}        event ring between the scanners and the console
 src/console.{c,h}       USB CDC output and single-key commands
 src/config.h            the config struct: wire/flash layout, with layout asserts
 src/config.c            the default config -- the one table you edit
-src/actions.{c,h}       config -> HID intent: input edges and the macro player
+src/actions.{c,h}       config -> intent: input edges, modes, the macro player
 src/hid.{c,h}           HID transport: composed report, consumer queue, sending
-src/usb_descriptors.c   composite USB descriptors: CDC + HID + reset interface
+src/midi.{c,h}          USB-MIDI transport: message queue, sounding-note tracking
+src/usb_descriptors.c   composite USB descriptors: CDC + HID + reset + MIDI
 src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
 scripts/check.sh        configure + build both presets
 ai/                     project knowledge (plan, tasks, learnings)
@@ -137,8 +141,9 @@ Commands:
 | key | effect |
 |---|---|
 | `?` | help |
-| `s` | current state: keys held, encoder positions and switches, drop counters |
-| `d` | dump the active config: every action, plus macro slot lengths |
+| `s` | current state: mode, keys held, encoder positions and switches, drop counters |
+| `d` | dump the active config: every action in both modes, plus macro slot lengths |
+| `m` | cycle the mode (binding layer) — the board has no LED, so this is the indicator |
 | `r` | reset the device |
 | `b` | reboot into BOOTSEL for reflashing |
 

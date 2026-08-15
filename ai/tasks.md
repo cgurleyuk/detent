@@ -24,6 +24,12 @@
   (composed report over a live layer + a macro layer, plus a consumer queue).
   Encoders are now differentiated as data (enc0 volume, enc1 track) and the
   shaft switches have actions. Console gained `d` (dump config)
+- MIDI mode (roadmap step 4): USB-MIDI appended at interfaces 4/5 (reset keeps
+  3), `src/midi.c` as a second transport alongside `hid.c`, config v2 with two
+  binding layers plus a settings block, actions latched at press time, and
+  `ACTION_MIDI_NOTE` / `ACTION_MIDI_CC` / `ACTION_MODE` implemented. Mode 1 plays
+  chromatic notes from C3 with CC 16/17 on the encoders and sustain on enc0's
+  switch; enc1's switch and console `m` flip modes
 
 ## Next (on hardware)
 
@@ -61,9 +67,35 @@ Step 3 (config as data + macros):
   block the scan loop
 - enc0 changes volume, enc1 skips tracks (proves the encoders are data now)
 
+Step 4 (MIDI mode):
+
+- Enumeration first, before any note: `lsusb -d 2e8a:000a -v` shows 6 interfaces
+  with the MIDI pair at 4/5, and `amidi -l` (or `aconnect -l`) lists detent.
+  Console, `s`/`r`/`b`, 1200-baud touch and `picotool reboot` all still work
+- On Windows: the device still shows a keyboard *and* a MIDI device, and the
+  reset interface still binds WinUSB. This is the third interface layout under
+  2e8a:000a, so expect to uninstall stale entries (Device Manager, show hidden
+  devices) before it enumerates cleanly
+- `m` on the console flips the mode and `s`/`d` report it; `d` dumps both layers
+- Mode 1: `aseqdump -p <port>` shows Note On/Off per key with the right note
+  numbers (48..63), and the notes sound in a DAW
+- enc0 and enc1 move CC 16 and CC 17, both directions, and the value stops at 0
+  and 127 rather than wrapping
+- enc0's shaft switch sends CC 64 = 127 down, 0 up (sustain behavior)
+- **The latch test:** hold a key in mode 1, flip the mode with enc1's switch
+  while it is held, then release. No stuck note in the DAW, no stuck key on the
+  host, and `s` shows nothing held
+- Same test the other way: hold a key in mode 0, flip, release — no stuck key
+- Flick an encoder hard in mode 1: CC messages keep up and stop promptly when
+  the knob stops (the pending clamp still applies)
+- Unplug the DAW / close the MIDI port, keep playing, reconnect: the board never
+  hangs, `s` shows the drop counter moving, and no stale backlog plays out on
+  reconnect
+- Regression: mode 0 still types hex digits with no terminal attached, and the
+  `r3c3` macro still plays
+
 ## Later (staged plan in roadmap.md)
 
-4. MIDI mode: encoders → CC, keys → notes, runtime mode toggle (step 4)
 5. Config persistence in spare flash, versioned + CRC (step 5)
 6. Host config protocol over vendor HID reports (step 6)
 7. Desktop configurator app, Windows first (step 7)

@@ -122,8 +122,58 @@ everywhere. Decisions, and why:
 Costs, measured against step 2: +4608 bytes of flash (2176 of it the `const`
 default config) and +2328 bytes of RAM (2176 of it the active copy).
 
+## MIDI mode (roadmap step 4, done)
+
+The board becomes a MIDI controller as well as a macro pad: a third USB function
+plus a second binding layer. Decisions, and why:
+
+- **MIDI is appended at interfaces 4/5, not inserted.** The reset interface
+  keeps number 3, so `PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` and its
+  static_assert do not move and Windows keeps binding WinUSB to the right place.
+  It also has to stay last: `TUD_MIDI_DESCRIPTOR` emits no IAD, so its two
+  interfaces are grouped only by the AudioControl header's `baInterfaceNr`,
+  which the macro hardcodes to `itfnum + 1`.
+- **Modes are binding layers, capped at two.** Every input is looked up as
+  `[mode][index]`, so the same key is a hex digit in mode 0 and a note in mode 1.
+  This is the layer feature the roadmap said to resist, admitted deliberately and
+  bounded: `MODE_COUNT` is 2, there is no per-key layer-hold, and raising it is a
+  one-line change if the board ever wants a third.
+- **Config version 2, and this was the last free moment for it.** The mode
+  dimension moves every offset after `key[]`, and the settings block (default
+  mode, MIDI channel, velocity, CC flavor) comes out of `reserved`. Before step 5
+  that costs nothing, because no image has ever been persisted and no host has
+  stored a byte. The same change after step 5 is a flash migration.
+- **Actions are latched at press time.** `actions.c` copies the resolved action
+  when an input goes down and replays the copy on the way up. Without it a mode
+  flip mid-hold releases something the press never sent -- a stuck keycode, or a
+  note that hangs in the DAW. Step 6 needs exactly the same property when the
+  host rewrites the config under a held key.
+- **A mode switch releases everything the outgoing layer had going**, including
+  notes, unconditionally rather than only for inputs believed to be down. A key
+  still physically held produces no new edge and finds a cleared latch on
+  release, which is the intent: it must not release under the new layer.
+- **`tud_midi_packet_write`, not `tud_midi_stream_write`.** The packet form is
+  all-or-nothing; the stream form can consume part of a message and leave the
+  rest in driver-internal state, which is not something to retry against.
+- **The MIDI queue reserves headroom for Note Off**, and is sized so that every
+  input on the board (16 keys + 2 switches) can be released in one call. A
+  dropped Note On is a missing note; a dropped Note Off is a note that hangs
+  until someone finds the panic button.
+- **Encoder CC is absolute by default**, with a `midi_cc_relative` setting for
+  binary-offset relative. Absolute needs no host-side setup anywhere; relative is
+  what an endless knob wants in a DAW that can be told which flavor to expect.
+  The absolute value is firmware state, not config: the DAW owns the real one.
+- **Host-to-device MIDI is drained and discarded.** Nothing consumes it, but
+  `tud_midi_packet_read()` is what re-arms the OUT endpoint, and an unread bulk
+  OUT NAKs forever once its FIFO fills -- a DAW sending clock gets there in
+  seconds. It is also the seam for host-driven features later.
+
+Costs, measured against step 3: +3240 bytes of flash and +884 bytes of RAM (the
+MIDI class driver and its FIFOs, the second layer of bindings, the 128-byte CC
+value table and the per-note channel array).
+
 ## Next milestones
 
 The full staged plan to a configurable board with a desktop app is in
-`roadmap.md`. Remaining: MIDI mode → flash persistence → config protocol →
-desktop app. Each is a layer over the step-3 struct rather than a change to it.
+`roadmap.md`. Remaining: flash persistence → config protocol → desktop app. Each
+is a layer over the step-3 struct rather than a change to it.

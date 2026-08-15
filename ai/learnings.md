@@ -96,7 +96,7 @@ by reading its CMake and headers, unless marked otherwise.
   either mismatch breaks Windows enumeration.
 - **stdio_usb is hardwired to CDC instance 0** (the single-port `tud_cdc_*`
   aliases), and TinyUSB numbers instances in descriptor order — the console CDC
-  must stay the first CDC function forever, including when MIDI lands.
+  must stay the first CDC function forever.
 - **`pico_usb_reset` owns four callbacks**: `tud_cdc_line_coding_cb` (1200-baud
   touch), `tud_descriptor_bos_cb`, `tud_vendor_control_xfer_cb` (MS OS 2.0),
   `usbd_app_driver_get_cb` (reset class driver). Defining any of them in
@@ -144,6 +144,44 @@ by reading its CMake and headers, unless marked otherwise.
   and `tud_remote_wakeup()` would be refused. While suspended, `tud_hid_ready()`
   is simply false and reports wait; a key press cannot wake the host.
 
+## USB MIDI
+
+Verified by reading `lib/tinyusb/src/device/usbd.h` and `class/midi/midi_device.c`
+in the same 2.3.0 tree.
+
+- **`TUD_MIDI_DESCRIPTOR` emits two interfaces and no IAD** — AudioControl at
+  `_itfnum`, MIDIStreaming at `_itfnum + 1`, 88 bytes, two bulk endpoints (Audio
+  v1.0 endpoint descriptors are 9 bytes, not 7). Unlike CDC there is no IAD to
+  group them: the only thing tying them together is the AC header's
+  `baInterfaceNr`, hardcoded to `(_itfnum) + 1`. So the pair must stay adjacent
+  and MIDI must stay the *last* function — anything inserted between them splits
+  the function on Windows while Linux still looks fine.
+- **Appending MIDI keeps the reset interface number**, which is why it went at
+  4/5 rather than anywhere tidier: `PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` is
+  pinned to 3 in CMake and asserted against the descriptor table.
+- **`CFG_TUD_MIDI 1` is all it takes to activate the driver.** `midi_device.c`
+  is already compiled into the target through `tinyusb_device_base`, exactly like
+  `hid_device.c`.
+- **`tud_midi_packet_write()` is atomic, `tud_midi_stream_write()` is not.** The
+  packet form checks the TX FIFO has 4 bytes free and returns false otherwise
+  (`midi_device.c:359`); the stream form builds messages byte-wise and can
+  consume part of one, leaving the remainder in driver-internal state. For
+  queue-and-retry senders, use the packet form and build the 4-byte packet
+  yourself: `[cable << 4 | CIN, status, data1, data2]`, where the CIN for a
+  channel voice message is just its status nibble.
+- **`tud_midi_packet_read()` is what re-arms the OUT endpoint** (it calls
+  `_prep_out_transaction`), so a device that never reads will NAK forever once
+  the 64-byte RX FIFO fills. Drain and discard even with no MIDI-in feature.
+  It is self-terminating — false when fewer than 4 bytes are queued — so
+  `tud_midi_available()` is not needed to bound the loop.
+- **The same IRQ-masking rule as HID applies** to every one of these calls: they
+  claim endpoints under TinyUSB's `_usbd_mutex`, which the background
+  `tud_task()` IRQ also takes.
+- **Relative CC has three incompatible flavors** and a DAW will decode whichever
+  one it was told: binary offset (0x41 = +1, 0x3F = -1), two's complement
+  (0x7F = -1), and signed bit. This firmware sends binary offset. Absolute CC
+  needs no such agreement, which is why it is the default.
+
 ## Config layout
 
 `detent_config_t` (`src/config.h`) is simultaneously the runtime model, the
@@ -162,11 +200,15 @@ serialization rules rather than convenience ones.
 - **Little-endian is assumed, not byte-swapped.** RP2040 is LE and so is every
   host this will talk to; the protocol inherits the assumption.
 - **The layout asserts are the test for the file.** There is no host test suite,
-  so `static_assert(sizeof(detent_config_t) == 2176)` plus the `offsetof`s are
+  so `static_assert(sizeof(detent_config_t) == 2264)` plus the `offsetof`s are
   what catch a field that silently moved.
 - **It must stay under 4096 bytes** — one RP2040 flash sector, so step 5 is a
   single erase + program with room for a header and CRC. Fixed-size macro slots
-  are what keep it there (2176 bytes today).
+  are what keep it there (2264 bytes today, with two binding layers).
+- **Layout changes are free only until step 5.** Version 2 (the mode dimension
+  and the settings block) moved every offset after `key[]` and cost nothing,
+  because nothing had ever been persisted. After flash lands, the same change is
+  a migration — so anything structural should happen before it.
 - **Grow it through `reserved`**, which is zeroed, so an old image reads new
   fields as "off". Bump `CONFIG_VERSION` only when an existing field changes
   meaning; appending does not need it.
