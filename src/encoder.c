@@ -109,3 +109,7 @@ void encoder_poll(void) {
 int32_t encoder_position(uint8_t index) {
     return (index < ENC_COUNT) ? encoders[index].position : 0;
 }
+
+bool encoder_switch(uint8_t index) {
+    return (index < ENC_COUNT) ? encoders[index].sw_pressed : false;
+}

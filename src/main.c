@@ -2,8 +2,10 @@
  * detent -- 4x4 macro keypad + 2 rotary encoders on an RP2040.
  *
  * This build is a composite USB device: the CDC console reports every input
- * event and can reset the board, and the HID interface types a hardcoded hex
- * keymap while the encoders send volume. Macros-as-data and MIDI come later.
+ * event and can reset the board, and the HID interface acts out whatever the
+ * config table says -- keycodes, consumer usages, and macros. Behavior is a
+ * pure function of that config (src/config.c); MIDI, flash persistence and the
+ * host protocol come later.
  *
  * Structure is deliberately boring: one core, one loop, two rate gates, no
  * interrupts and no timers. Scanning stays on the main loop so that printing --
@@ -11,7 +13,9 @@
  * port -- is never attempted from interrupt context.
  */
 
+#include "actions.h"
 #include "board_pins.h"
+#include "config.h"
 #include "console.h"
 #include "encoder.h"
 #include "hid.h"
@@ -43,10 +47,15 @@ static bool due(absolute_time_t *deadline, uint32_t period_us) {
 int main(void) {
     stdio_init_all();
 
+    /* Config first: actions_init() seeds its edge state from the scanners, and
+     * everything downstream reads config_active(). */
+    config_init();
+
     matrix_init();
     encoder_init();
     console_init();
     hid_init();
+    actions_init();
 
     absolute_time_t next_encoder = make_timeout_time_us(ENCODER_POLL_PERIOD_US);
     absolute_time_t next_matrix = make_timeout_time_us(MATRIX_SCAN_PERIOD_US);
@@ -58,8 +67,11 @@ int main(void) {
         if (due(&next_matrix, MATRIX_SCAN_PERIOD_US)) {
             matrix_scan();
         }
-        /* Before console_task(): keystrokes leave before the console gets a
-         * chance to stall the loop on a stuffed CDC port. */
+        /* Both before console_task(): keystrokes leave before the console gets
+         * a chance to stall the loop on a stuffed CDC port. actions_task()
+         * turns input edges into HID intent and steps the macro player;
+         * hid_task() is the transport that gets one report onto the wire. */
+        actions_task();
         hid_task();
         console_task();
     }

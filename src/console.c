@@ -1,8 +1,11 @@
 #include "console.h"
 
+#include "actions.h"
 #include "board_pins.h"
+#include "config.h"
 #include "encoder.h"
 #include "events.h"
+#include "hid.h"
 #include "matrix.h"
 
 #include "hardware/watchdog.h"
@@ -34,6 +37,7 @@ static void print_help(void) {
     printf("commands:\n");
     printf("  ?  this help\n");
     printf("  s  current state (keys held, encoder positions)\n");
+    printf("  d  dump the active config\n");
     printf("  r  reset the device\n");
     printf("  b  reboot into BOOTSEL (USB mass storage) for reflashing\n");
 }
@@ -54,8 +58,74 @@ static void print_state(void) {
     printf("\n");
 
     for (uint i = 0; i < ENC_COUNT; i++) {
-        printf("enc%u: pos=%ld\n", i, (long)encoder_position((uint8_t)i));
+        printf("enc%u: pos=%ld sw=%s\n", i, (long)encoder_position((uint8_t)i),
+               encoder_switch((uint8_t)i) ? "down" : "up");
     }
+
+    printf("macro: %s, %lu dropped; consumer: %lu dropped\n",
+           actions_macro_active() ? "playing" : "idle",
+           (unsigned long)actions_macros_dropped(),
+           (unsigned long)hid_consumer_dropped());
+}
+
+/* Renders one action_t cell. Formatting lives here because console.c is the
+ * only file allowed to print -- actions.c and hid.c sit in the scan path. */
+static void print_action(const action_t *a) {
+    switch (a->type) {
+    case ACTION_NONE:
+        printf("none");
+        break;
+    case ACTION_KEY:
+        printf("key   mod=%02x kc=%02x", a->arg8, a->arg16);
+        break;
+    case ACTION_CONSUMER:
+        printf("cons  usage=%04x", a->arg16);
+        break;
+    case ACTION_MACRO:
+        printf("macro slot=%u", a->arg8);
+        break;
+    default:
+        printf("type=%u (unimplemented)", a->type);
+        break;
+    }
+}
+
+static void print_config(void) {
+    const detent_config_t *cfg = config_active();
+
+    printf("config: magic=%s v%u size=%u (built %u)\n",
+           cfg->magic == CONFIG_MAGIC ? "ok" : "BAD",
+           cfg->version, cfg->size, (unsigned)sizeof(detent_config_t));
+
+    for (uint i = 0; i < CONFIG_KEYS; i++) {
+        printf("  r%uc%u  ", i / MATRIX_COLS, i % MATRIX_COLS);
+        print_action(&cfg->key[i]);
+        printf("\n");
+    }
+
+    for (uint i = 0; i < ENC_COUNT; i++) {
+        printf("  enc%u cw  ", i);
+        print_action(&cfg->enc_cw[i]);
+        printf("\n  enc%u ccw ", i);
+        print_action(&cfg->enc_ccw[i]);
+        printf("\n  enc%u sw  ", i);
+        print_action(&cfg->enc_sw[i]);
+        printf("\n");
+    }
+
+    printf("  macros:");
+    bool any = false;
+    for (uint s = 0; s < MACRO_SLOTS; s++) {
+        uint n = 0;
+        while (n < MACRO_STEPS && cfg->macro[s][n].op != MACRO_END) {
+            n++;
+        }
+        if (n) {
+            printf(" %u:%u steps", s, n);
+            any = true;
+        }
+    }
+    printf("%s\n", any ? "" : " none");
 }
 
 static void print_event(const event_t *e) {
@@ -114,6 +184,9 @@ static void handle_command(int c) {
         break;
     case 's':
         print_state();
+        break;
+    case 'd':
+        print_config();
         break;
     case 'b':
         reboot_to_bootsel();
