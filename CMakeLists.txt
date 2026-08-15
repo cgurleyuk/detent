@@ -84,6 +84,7 @@ add_executable(detent_fw
     src/config.c
     src/actions.c
     src/hid.c
+    src/midi.c
     src/usb_descriptors.c
 )
 
@@ -128,7 +129,7 @@ pico_enable_stdio_usb(detent_fw 1)
 pico_enable_stdio_uart(detent_fw 0)
 
 pico_set_program_name(detent_fw "detent")
-pico_set_program_description(detent_fw "4x4 matrix + 2x EC11, USB CDC console + HID")
+pico_set_program_description(detent_fw "4x4 matrix + 2x EC11, USB CDC console + HID + MIDI")
 pico_set_program_version(detent_fw "0.1.0")
 
 # Generates the .uf2 (and .bin/.dis). Needs picotool, which is fetched and built

@@ -5,6 +5,7 @@
 #include "encoder.h"
 #include "hid.h"
 #include "matrix.h"
+#include "midi.h"
 
 #include "pico/time.h"
 
@@ -54,6 +55,15 @@ static uint16_t last_keys;
 static int32_t last_pos[ENC_COUNT];
 static bool last_sw[ENC_COUNT];
 static int32_t pending[ENC_COUNT]; /* unserviced detents, CW positive */
+
+/*
+ * Where each CC currently sits, for absolute mode -- a detent steps this and
+ * sends the result, because a plain 0..127 controller is what every DAW
+ * understands without being told anything. It starts centered, and it is
+ * firmware state rather than config: the DAW owns the real value, this is only
+ * what we last sent it.
+ */
+static uint8_t cc_value[128];
 
 static invocation_t queue[MACRO_QUEUE];
 static uint32_t q_head, q_tail;
@@ -120,6 +130,7 @@ void actions_set_mode(uint8_t next) {
     for (uint i = 0; i < ENC_COUNT; i++) {
         pending[i] = 0;
     }
+    midi_all_notes_off();
 
     /* A running macro is left alone: macros are referenced by slot and are the
      * same program in either mode. */
@@ -157,10 +168,58 @@ static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down) {
             actions_set_mode(a->arg8);
         }
         break;
-    default:
-        /* ACTION_NONE, and the MIDI values wired up below. */
+    case ACTION_MIDI_NOTE: {
+        const detent_config_t *cfg = config_active();
+        uint8_t vel = a->arg8 ? a->arg8 : cfg->midi_velocity;
+        (void)midi_note(cfg->midi_channel, (uint8_t)a->arg16, vel, down);
         break;
     }
+    case ACTION_MIDI_CC:
+        /* Value on press, 0 on release: a held CC is a momentary switch, which
+         * is what a sustain pedal wants and what a DAW's "learn" expects. */
+        (void)midi_cc(config_active()->midi_channel, a->arg8,
+                      down ? (uint8_t)a->arg16 : 0);
+        break;
+    default:
+        /* ACTION_NONE, and anything a newer host wrote that we do not know. */
+        break;
+    }
+}
+
+/* One detent's worth of CC. `dir` is +1 clockwise, -1 counter-clockwise; the
+ * config carries only the step size, so an inverted encoder is a swap of the cw
+ * and ccw cells rather than a signed number. */
+static bool dispatch_cc_step(const detent_config_t *cfg, const action_t *a, int dir) {
+    uint8_t cc = a->arg8 & 0x7Fu;
+    int step = a->arg16 ? (int)a->arg16 : 1;
+    if (step > 63) {
+        step = 63; /* the largest delta a relative message can carry */
+    }
+
+    if (cfg->midi_cc_relative) {
+        /*
+         * Relative, binary offset: 64 means no change, so 0x41 is +1 and 0x3F
+         * is -1. No value is kept here at all -- the DAW owns it, which is the
+         * point of relative mode on an endless knob.
+         *
+         * Named precisely because DAWs offer three incompatible relative
+         * flavors and will happily decode the wrong one: this is "Relative
+         * (Bin. Offset)", not "2's Comp." (0x7F = -1) and not "Signed Bit".
+         */
+        return midi_cc(cfg->midi_channel, cc, (uint8_t)(64 + dir * step));
+    }
+
+    int next = (int)cc_value[cc] + dir * step;
+    if (next < 0) {
+        next = 0;
+    } else if (next > 127) {
+        next = 127;
+    }
+    if (!midi_cc(cfg->midi_channel, cc, (uint8_t)next)) {
+        return false; /* leave the detent pending; the value has not moved */
+    }
+    cc_value[cc] = (uint8_t)next;
+    return true;
 }
 
 /*
@@ -180,9 +239,10 @@ static void input_edge(uint8_t slot, const action_t *bound, bool down) {
     dispatch_hold(slot, &was, false);
 }
 
-/* One encoder detent. Returns false when the target queue was full, leaving the
- * detent pending so the next call retries it. */
-static bool dispatch_rotation(const action_t *a) {
+/* One encoder detent, `dir` being +1 clockwise and -1 counter-clockwise.
+ * Returns false when the target queue was full, leaving the detent pending so
+ * the next call retries it. */
+static bool dispatch_rotation(const action_t *a, int dir) {
     switch (a->type) {
     case ACTION_CONSUMER:
         return hid_consumer_tap(a->arg16);
@@ -190,6 +250,23 @@ static bool dispatch_rotation(const action_t *a) {
         return macro_enqueue_tap(a->arg8, a->arg16);
     case ACTION_MACRO:
         return macro_enqueue_slot(a->arg8);
+    case ACTION_MIDI_CC:
+        return dispatch_cc_step(config_active(), a, dir);
+    case ACTION_MIDI_NOTE: {
+        /* A detent has no release edge, so the note is a blip: on, then
+         * straight off. The off is never refused (midi.c keeps headroom for
+         * it), so a queued on always gets its pair. */
+        const detent_config_t *cfg = config_active();
+        uint8_t vel = a->arg8 ? a->arg8 : cfg->midi_velocity;
+        if (!midi_note(cfg->midi_channel, (uint8_t)a->arg16, vel, true)) {
+            return false;
+        }
+        (void)midi_note(cfg->midi_channel, (uint8_t)a->arg16, 0, false);
+        return true;
+    }
+    case ACTION_MODE:
+        actions_set_mode(a->arg8);
+        return true;
     default:
         return true; /* nothing bound: consume the detent */
     }
@@ -299,6 +376,12 @@ void actions_init(void) {
         held[i] = (action_t){ .type = ACTION_NONE };
     }
 
+    /* Centered, the conventional resting point for an absolute CC the firmware
+     * has never sent a value for. */
+    for (uint i = 0; i < sizeof(cc_value); i++) {
+        cc_value[i] = 64;
+    }
+
     last_keys = 0;
     q_head = 0;
     q_tail = 0;
@@ -351,12 +434,16 @@ void actions_task(void) {
 
         /* At most one detent per call: the queues downstream are shallow, and
          * the loop comes back around in microseconds. */
+        /* The re-test after dispatch is not redundant: a detent bound to
+         * ACTION_MODE clears every pending count as part of the switch, and
+         * decrementing afterwards would leave -1 here -- one phantom detent in
+         * the opposite direction, dispatched into the layer we just entered. */
         if (pending[i] > 0) {
-            if (dispatch_rotation(&cfg->enc_cw[mode][i])) {
+            if (dispatch_rotation(&cfg->enc_cw[mode][i], +1) && pending[i] > 0) {
                 pending[i]--;
             }
         } else if (pending[i] < 0) {
-            if (dispatch_rotation(&cfg->enc_ccw[mode][i])) {
+            if (dispatch_rotation(&cfg->enc_ccw[mode][i], -1) && pending[i] < 0) {
                 pending[i]++;
             }
         }

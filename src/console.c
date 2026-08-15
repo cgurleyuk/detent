@@ -7,6 +7,7 @@
 #include "events.h"
 #include "hid.h"
 #include "matrix.h"
+#include "midi.h"
 
 #include "hardware/watchdog.h"
 #include "pico/bootrom.h"
@@ -76,6 +77,9 @@ static void print_state(void) {
            actions_macro_active() ? "playing" : "idle",
            (unsigned long)actions_macros_dropped(),
            (unsigned long)hid_consumer_dropped());
+    printf("midi: %s, %lu dropped\n",
+           midi_mounted() ? "mounted" : "not mounted",
+           (unsigned long)midi_dropped());
 }
 
 /* Renders one action_t cell. Formatting lives here because console.c is the
@@ -93,6 +97,14 @@ static void print_action(const action_t *a) {
         break;
     case ACTION_MACRO:
         printf("macro slot=%u", a->arg8);
+        break;
+    case ACTION_MIDI_NOTE:
+        printf("note  %u vel=%u", a->arg16, a->arg8);
+        break;
+    case ACTION_MIDI_CC:
+        /* arg16 reads as a value on a held input and as a step on a detent;
+         * the dump groups cells by input, so which one is never in doubt. */
+        printf("cc    %u val/step=%u", a->arg8, a->arg16);
         break;
     case ACTION_MODE:
         if (a->arg8 == MODE_CYCLE) {

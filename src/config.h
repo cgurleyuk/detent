@@ -80,8 +80,10 @@ enum action_type {
 
     /* arg8 = CC number 0..127. Held: sends arg16 on press and 0 on release,
      * which is what a sustain pedal or any momentary switch wants. On a detent,
-     * arg16 is instead a signed step (0 = 1) -- see midi_cc_relative below for
-     * what a step turns into on the wire. */
+     * arg16 is instead the step size (0 = 1) and the direction comes from which
+     * table the cell sits in, so a step is never signed and an inverted encoder
+     * is a swap of the two cells. See midi_cc_relative for what a step turns
+     * into on the wire. */
     ACTION_MIDI_CC = 5,
 
     /* arg8 = target mode, or MODE_CYCLE. Down edge only, latching. The high bit
@@ -144,10 +146,10 @@ typedef struct {
     uint8_t midi_velocity;    /* used when an action's own velocity is 0 */
     uint8_t midi_cc_relative; /* 0 = absolute: the firmware keeps a 0..127 value
                                * per CC and a detent steps it, which every DAW
-                               * understands with no setup. 1 = relative: send
-                               * 0x41/0x3F two's-complement deltas and keep no
-                               * value at all, which is what an endless knob
-                               * wants in a DAW that can be told about it. */
+                               * understands with no setup. 1 = relative binary
+                               * offset (0x41 = +1, 0x3F = -1), keeping no value
+                               * at all -- what an endless knob wants in a DAW
+                               * that can be told to expect that flavor. */
     uint8_t reserved[28];
 
     /* Fixed slots rather than a packed pool with (offset, length) refs: it
@@ -165,6 +167,10 @@ typedef struct {
 #define ACT_CONSUMER(usage) { .type = ACTION_CONSUMER, .arg16 = (usage) }
 #define ACT_MACRO(slot)     { .type = ACTION_MACRO, .arg8 = (slot) }
 #define ACT_MODE(m)         { .type = ACTION_MODE, .arg8 = (m) }
+#define ACT_NOTE(note)      { .type = ACTION_MIDI_NOTE, .arg16 = (note) }
+#define ACT_NOTE_VEL(v, note) \
+    { .type = ACTION_MIDI_NOTE, .arg8 = (v), .arg16 = (note) }
+#define ACT_CC(cc, val)     { .type = ACTION_MIDI_CC, .arg8 = (cc), .arg16 = (val) }
 
 #define MS_END               { .op = MACRO_END }
 #define MS_PRESS(mod, kc)    { .op = MACRO_PRESS, .arg8 = (mod), .arg16 = (kc) }

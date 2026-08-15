@@ -20,8 +20,10 @@
  * trusted. r3c3 is the odd one out and fires a macro, because a step that
  * claims macros work should be visible without a config editor.
  *
- * Mode 1 types letters 'a'..'p' -- placeholder bindings that make a layer flip
- * obvious in any text field without MIDI being involved at all.
+ * Mode 1 (MIDI) plays a chromatic run from C3, and the encoders drive two CCs.
+ * Chromatic rather than a scale because it is a test before it is an
+ * instrument: every key should be one semitone above the last, so a wrong note
+ * is audible rather than merely tasteless.
  */
 static const detent_config_t default_config = {
     .magic = CONFIG_MAGIC,
@@ -46,16 +48,13 @@ static const detent_config_t default_config = {
             ACT_KEY(0, HID_KEY_C), ACT_KEY(0, HID_KEY_D),
             ACT_KEY(0, HID_KEY_E), ACT_MACRO(0),
         },
-        /* Letters are contiguous from HID_KEY_A, so arithmetic is safe here. */
+        /* MIDI note 48 is C3 (C2 in the octave numbering some DAWs use --
+         * every vendor disagrees, the number on the wire does not). */
         [MODE_MIDI] = {
-            ACT_KEY(0, HID_KEY_A + 0),  ACT_KEY(0, HID_KEY_A + 1),
-            ACT_KEY(0, HID_KEY_A + 2),  ACT_KEY(0, HID_KEY_A + 3),
-            ACT_KEY(0, HID_KEY_A + 4),  ACT_KEY(0, HID_KEY_A + 5),
-            ACT_KEY(0, HID_KEY_A + 6),  ACT_KEY(0, HID_KEY_A + 7),
-            ACT_KEY(0, HID_KEY_A + 8),  ACT_KEY(0, HID_KEY_A + 9),
-            ACT_KEY(0, HID_KEY_A + 10), ACT_KEY(0, HID_KEY_A + 11),
-            ACT_KEY(0, HID_KEY_A + 12), ACT_KEY(0, HID_KEY_A + 13),
-            ACT_KEY(0, HID_KEY_A + 14), ACT_KEY(0, HID_KEY_A + 15),
+            ACT_NOTE(48), ACT_NOTE(49), ACT_NOTE(50), ACT_NOTE(51),
+            ACT_NOTE(52), ACT_NOTE(53), ACT_NOTE(54), ACT_NOTE(55),
+            ACT_NOTE(56), ACT_NOTE(57), ACT_NOTE(58), ACT_NOTE(59),
+            ACT_NOTE(60), ACT_NOTE(61), ACT_NOTE(62), ACT_NOTE(63),
         },
     },
 
@@ -69,14 +68,17 @@ static const detent_config_t default_config = {
             ACT_CONSUMER(HID_USAGE_CONSUMER_VOLUME_INCREMENT),
             ACT_CONSUMER(HID_USAGE_CONSUMER_SCAN_NEXT),
         },
-        [MODE_MIDI] = { ACT_KEY(0, HID_KEY_ARROW_UP), ACT_KEY(0, HID_KEY_ARROW_RIGHT) },
+        /* CC 16 and 17: the General Purpose controllers, which no standard
+         * mapping claims, so nothing in a DAW is already listening to them. The
+         * step is 1 in both directions. */
+        [MODE_MIDI] = { ACT_CC(16, 1), ACT_CC(17, 1) },
     },
     .enc_ccw = {
         [MODE_HID] = {
             ACT_CONSUMER(HID_USAGE_CONSUMER_VOLUME_DECREMENT),
             ACT_CONSUMER(HID_USAGE_CONSUMER_SCAN_PREVIOUS),
         },
-        [MODE_MIDI] = { ACT_KEY(0, HID_KEY_ARROW_DOWN), ACT_KEY(0, HID_KEY_ARROW_LEFT) },
+        [MODE_MIDI] = { ACT_CC(16, 1), ACT_CC(17, 1) },
     },
     /*
      * Whether these switches are even populated is unverified (ai/tasks.md).
@@ -93,8 +95,10 @@ static const detent_config_t default_config = {
             ACT_CONSUMER(HID_USAGE_CONSUMER_MUTE),
             ACT_MODE(MODE_CYCLE),
         },
+        /* CC 64 is Sustain, and a held CC sends 127 down / 0 up -- exactly the
+         * pedal semantics, from a shaft switch. */
         [MODE_MIDI] = {
-            ACT_CONSUMER(HID_USAGE_CONSUMER_MUTE),
+            ACT_CC(64, 127),
             ACT_MODE(MODE_CYCLE),
         },
     },

@@ -20,6 +20,7 @@
 #include "encoder.h"
 #include "hid.h"
 #include "matrix.h"
+#include "midi.h"
 
 #include "pico/stdlib.h"
 
@@ -55,6 +56,7 @@ int main(void) {
     encoder_init();
     console_init();
     hid_init();
+    midi_init();
     actions_init();
 
     absolute_time_t next_encoder = make_timeout_time_us(ENCODER_POLL_PERIOD_US);
@@ -69,10 +71,12 @@ int main(void) {
         }
         /* Both before console_task(): keystrokes leave before the console gets
          * a chance to stall the loop on a stuffed CDC port. actions_task()
-         * turns input edges into HID intent and steps the macro player;
-         * hid_task() is the transport that gets one report onto the wire. */
+         * turns input edges into HID and MIDI intent and steps the macro
+         * player; hid_task() and midi_task() are the transports that each get
+         * one message onto the wire. */
         actions_task();
         hid_task();
+        midi_task();
         console_task();
     }
 }
