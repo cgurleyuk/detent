@@ -1,5 +1,6 @@
 /*
- * TinyUSB feature configuration for the composite device (CDC + HID + reset).
+ * TinyUSB feature configuration for the composite device (CDC + HID + reset +
+ * MIDI).
  *
  * Injected via CFG_TUSB_CONFIG_FILE (see CMakeLists.txt), which makes
  * tusb_option.h include this file INSTEAD of the SDK's
@@ -33,6 +34,14 @@
 /* Largest report incl. report ID is the 9-byte keyboard report; 16 covers it
  * with room for the step-2 consumer-control report. */
 #define CFG_TUD_HID_EP_BUFSIZE 16
+
+#define CFG_TUD_MIDI 1
+/* 64 = full-speed bulk max packet, same as the CDC data endpoints. The TX FIFO
+ * holds 16 of the 4-byte USB-MIDI packets, which is the backlog a stalled host
+ * can absorb before midi.c starts counting drops. */
+#define CFG_TUD_MIDI_RX_BUFSIZE 64
+#define CFG_TUD_MIDI_TX_BUFSIZE 64
+#define CFG_TUD_MIDI_EP_BUFSIZE 64
 
 /*
  * Looks wrong next to a vendor-specific interface in usb_descriptors.c, but is

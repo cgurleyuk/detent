@@ -1,6 +1,6 @@
 /*
  * USB descriptors for the composite device: CDC console + HID keyboard +
- * the Raspberry Pi vendor reset interface.
+ * the Raspberry Pi vendor reset interface + USB-MIDI.
  *
  * This replaces the SDK's stdio_usb_descriptors.c (compiled out by
  * PICO_STDIO_USB_USE_DEFAULT_DESCRIPTORS=0 in CMakeLists.txt); the CDC, reset
@@ -41,16 +41,30 @@
  *     (pinned in CMakeLists.txt): the MS OS 2.0 descriptor tells Windows which
  *     interface gets WinUSB, and a mismatch binds WinUSB to whatever else sits
  *     there -- keyboard dead on Windows while Linux looks fine.
+ *
+ * MIDI is therefore appended at 4/5 rather than inserted: the reset interface
+ * keeps its number and the pinned CMake define does not move.
  */
 #define USBD_ITF_CDC       (0) /* occupies interfaces 0 and 1 */
 #define USBD_ITF_HID       (2)
 #define USBD_ITF_RPI_RESET (3)
-#define USBD_ITF_MAX       (4)
+#define USBD_ITF_MIDI      (4) /* AudioControl */
+#define USBD_ITF_MIDI_MS   (5) /* MIDIStreaming */
+#define USBD_ITF_MAX       (6)
 
 static_assert(USBD_ITF_CDC == 0,
               "stdio_usb is hardwired to CDC instance 0; the console CDC must stay first");
 static_assert(USBD_ITF_RPI_RESET == PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF,
               "reset interface number must match PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF");
+/*
+ * TUD_MIDI_DESCRIPTOR emits no IAD -- unlike CDC, the two interfaces of the MIDI
+ * function are grouped only by the AudioControl header's baInterfaceNr, which
+ * the macro hardcodes to (itfnum + 1). So the pair must stay adjacent, and MIDI
+ * must stay the last function: anything inserted between 4 and 5 later would
+ * split the function on Windows while Linux still looks fine.
+ */
+static_assert(USBD_ITF_MIDI + 1 == USBD_ITF_MIDI_MS,
+              "the MIDI AudioControl and MIDIStreaming interfaces must be adjacent");
 
 /* Same CDC endpoints as the SDK's descriptors, to minimize the host-visible
  * delta from the bring-up firmware. */
@@ -62,6 +76,12 @@ static_assert(USBD_ITF_RPI_RESET == PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF,
 
 #define USBD_HID_EP_IN (0x83)
 
+/* Bulk, 64 bytes: the full-speed maximum, and what every USB-MIDI 1.0 device
+ * uses. Each 4-byte packet carries one MIDI message. */
+#define USBD_MIDI_EP_OUT   (0x04)
+#define USBD_MIDI_EP_IN    (0x84)
+#define USBD_MIDI_EP_SIZE  (64)
+
 #define USBD_STR_0         (0x00)
 #define USBD_STR_MANUF     (0x01)
 #define USBD_STR_PRODUCT   (0x02)
@@ -69,6 +89,7 @@ static_assert(USBD_ITF_RPI_RESET == PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF,
 #define USBD_STR_CDC       (0x04)
 #define USBD_STR_HID       (0x05)
 #define USBD_STR_RPI_RESET (0x06)
+#define USBD_STR_MIDI      (0x07)
 
 /* Report IDs live in usb_descriptors.h, shared with the sender in hid.c. */
 static const uint8_t usbd_hid_report_desc[] = {
@@ -76,8 +97,9 @@ static const uint8_t usbd_hid_report_desc[] = {
     TUD_HID_REPORT_DESC_CONSUMER(HID_REPORT_ID(USBD_REPORT_ID_CONSUMER)),
 };
 
-#define USBD_DESC_LEN \
-    (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_DESC_LEN + TUD_RPI_RESET_DESC_LEN)
+#define USBD_DESC_LEN                                                          \
+    (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_DESC_LEN +               \
+     TUD_RPI_RESET_DESC_LEN + TUD_MIDI_DESC_LEN)
 
 /* Note: descriptors returned from callbacks must outlive the transfer, hence
  * everything here is static const. */
@@ -125,6 +147,12 @@ static const uint8_t usbd_desc_cfg[USBD_DESC_LEN] = {
         sizeof(usbd_hid_report_desc), USBD_HID_EP_IN, CFG_TUD_HID_EP_BUFSIZE, 1),
 
     TUD_RPI_RESET_DESCRIPTOR(USBD_ITF_RPI_RESET, USBD_STR_RPI_RESET),
+
+    /* One virtual cable, in and out. The OUT (host to device) direction is not
+     * a feature yet -- midi.c drains and discards it, because an unread bulk
+     * OUT endpoint NAKs forever and a DAW sending clock would notice. */
+    TUD_MIDI_DESCRIPTOR(USBD_ITF_MIDI, USBD_STR_MIDI,
+        USBD_MIDI_EP_OUT, USBD_MIDI_EP_IN, USBD_MIDI_EP_SIZE),
 };
 
 /* The array is sized [USBD_DESC_LEN], so a descriptor block added without
@@ -142,6 +170,7 @@ static const char *const usbd_desc_str[] = {
     [USBD_STR_CDC] = "detent CDC",
     [USBD_STR_HID] = "detent HID",
     [USBD_STR_RPI_RESET] = "Reset",
+    [USBD_STR_MIDI] = "detent MIDI",
 };
 
 const uint8_t *tud_descriptor_device_cb(void) {
