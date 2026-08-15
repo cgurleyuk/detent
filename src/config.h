@@ -39,7 +39,10 @@
  * wire before anything trusts a byte of it. */
 #define CONFIG_MAGIC 0x544E4544u
 
-#define CONFIG_VERSION 1
+/* 2: the binding tables gained a leading mode dimension and the settings block
+ * was carved out of `reserved`, which moved every offset after them. Free to do
+ * exactly once -- before step 5, nothing has ever been written to flash. */
+#define CONFIG_VERSION 2
 
 /* Note these are board-derived: a config blob is only meaningful for a board
  * with this geometry. The `size` field is the cheap cross-check. */
@@ -48,14 +51,21 @@
 #define MACRO_SLOTS 16
 #define MACRO_STEPS 32
 
+/*
+ * Modes are binding layers: every input is looked up as [mode][index], so the
+ * same physical key is a hex digit in mode 0 and a note in mode 1. Two, and
+ * deliberately not "layers, as many as you like" -- the roadmap calls out
+ * general layering as the feature creep to resist. Raising MODE_COUNT is a
+ * one-line change plus new table rows, if the board ever wants a third.
+ */
+#define MODE_COUNT 2
+#define MODE_HID  0
+#define MODE_MIDI 1
+
 /* --- Actions ------------------------------------------------------------- */
 
 /*
  * What one input does. Values are wire format: never renumber, only append.
- *
- * MIDI and mode switching are reserved here but not implemented -- roadmap
- * step 4 fills them in, and reserving the numbers now means it does not have
- * to renumber anything a host may already have stored.
  */
 enum action_type {
     ACTION_NONE = 0,
@@ -63,10 +73,24 @@ enum action_type {
     ACTION_CONSUMER = 2,  /* arg16 = consumer usage; tapped on the down edge */
     ACTION_MACRO = 3,     /* arg8 = macro slot; fired on the down edge */
 
-    ACTION_MIDI_NOTE = 4, /* reserved, step 4 */
-    ACTION_MIDI_CC = 5,   /* reserved, step 4 */
-    ACTION_MODE = 6,      /* reserved, step 4 */
+    /* arg8 = velocity (0 = the config's midi_velocity), arg16 = note 0..127.
+     * Held: Note On down, Note Off up. On a detent, On and Off back to back --
+     * a detent has no release edge. */
+    ACTION_MIDI_NOTE = 4,
+
+    /* arg8 = CC number 0..127. Held: sends arg16 on press and 0 on release,
+     * which is what a sustain pedal or any momentary switch wants. On a detent,
+     * arg16 is instead a signed step (0 = 1) -- see midi_cc_relative below for
+     * what a step turns into on the wire. */
+    ACTION_MIDI_CC = 5,
+
+    /* arg8 = target mode, or MODE_CYCLE. Down edge only, latching. The high bit
+     * of arg8 is left free for a momentary (hold-to-switch) variant. */
+    ACTION_MODE = 6,
 };
+
+/* ACTION_MODE arg8: advance to the next mode instead of naming one. */
+#define MODE_CYCLE 0xFFu
 
 typedef struct {
     uint8_t type;   /* enum action_type */
@@ -105,14 +129,26 @@ typedef struct {
     uint16_t version; /* CONFIG_VERSION */
     uint16_t size;    /* sizeof(detent_config_t), so a host can reject a mismatch */
 
-    action_t key[CONFIG_KEYS];  /* indexed row * MATRIX_COLS + col */
-    action_t enc_cw[ENC_COUNT]; /* one detent clockwise */
-    action_t enc_ccw[ENC_COUNT];
-    action_t enc_sw[ENC_COUNT]; /* the shaft push switch, held like a key */
+    /* All four indexed [mode][input]; keys by row * MATRIX_COLS + col. */
+    action_t key[MODE_COUNT][CONFIG_KEYS];
+    action_t enc_cw[MODE_COUNT][ENC_COUNT]; /* one detent clockwise */
+    action_t enc_ccw[MODE_COUNT][ENC_COUNT];
+    action_t enc_sw[MODE_COUNT][ENC_COUNT]; /* the shaft push switch, held like a key */
 
-    /* Zeroed. Future device-wide settings (MIDI channel, active mode, ...)
-     * come out of here without moving the macro pool. */
-    uint8_t reserved[32];
+    /* Device-wide settings, carved out of what was `reserved`. Kept byte-sized
+     * and in one block so appending the next one costs no alignment padding. */
+    uint8_t default_mode;     /* mode at boot */
+    uint8_t midi_channel;     /* 0..15. Device-wide rather than per-action: it
+                               * keeps action_t at 4 bytes, and nothing here
+                               * wants two channels at once yet. */
+    uint8_t midi_velocity;    /* used when an action's own velocity is 0 */
+    uint8_t midi_cc_relative; /* 0 = absolute: the firmware keeps a 0..127 value
+                               * per CC and a detent steps it, which every DAW
+                               * understands with no setup. 1 = relative: send
+                               * 0x41/0x3F two's-complement deltas and keep no
+                               * value at all, which is what an endless knob
+                               * wants in a DAW that can be told about it. */
+    uint8_t reserved[28];
 
     /* Fixed slots rather than a packed pool with (offset, length) refs: it
      * wastes a little flash on short macros and buys three things worth more
@@ -128,6 +164,7 @@ typedef struct {
 #define ACT_KEY(mod, kc)    { .type = ACTION_KEY, .arg8 = (mod), .arg16 = (kc) }
 #define ACT_CONSUMER(usage) { .type = ACTION_CONSUMER, .arg16 = (usage) }
 #define ACT_MACRO(slot)     { .type = ACTION_MACRO, .arg8 = (slot) }
+#define ACT_MODE(m)         { .type = ACTION_MODE, .arg8 = (m) }
 
 #define MS_END               { .op = MACRO_END }
 #define MS_PRESS(mod, kc)    { .op = MACRO_PRESS, .arg8 = (mod), .arg16 = (kc) }
@@ -161,8 +198,9 @@ static_assert(offsetof(detent_config_t, magic) == 0, "magic must come first");
 static_assert(offsetof(detent_config_t, version) == 4, "version offset is wire format");
 static_assert(offsetof(detent_config_t, size) == 6, "size offset is wire format");
 static_assert(offsetof(detent_config_t, key) == 8, "key table offset is wire format");
-static_assert(offsetof(detent_config_t, macro) == 128, "macro pool offset is wire format");
-static_assert(sizeof(detent_config_t) == 2176, "config layout changed -- bump CONFIG_VERSION");
+static_assert(offsetof(detent_config_t, default_mode) == 184, "settings offset is wire format");
+static_assert(offsetof(detent_config_t, macro) == 216, "macro pool offset is wire format");
+static_assert(sizeof(detent_config_t) == 2264, "config layout changed -- bump CONFIG_VERSION");
 static_assert(sizeof(detent_config_t) < 4096, "config must fit one flash sector (step 5)");
 
 /* matrix_state() is a uint16_t bitmap, and hid.c indexes its live layer by the

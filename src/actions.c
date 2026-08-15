@@ -29,10 +29,26 @@
  * can pace. */
 #define MACRO_SLOT_INLINE 0xFFu
 
+/* Held inputs: one per matrix key, plus one per encoder shaft switch. Same
+ * numbering as hid.c's live slots. */
+#define HELD_SLOTS (CONFIG_KEYS + ENC_COUNT)
+
 typedef struct {
     uint8_t slot;
     macro_step_t inline_step; /* used only when slot == MACRO_SLOT_INLINE */
 } invocation_t;
+
+static uint8_t mode;
+
+/*
+ * What each held input was bound to *when it went down*.
+ *
+ * The release edge replays this rather than looking the input up again, because
+ * the table underneath can change while a key is held: a mode flip today, and
+ * the host rewriting the config in step 6. Re-reading would release something
+ * the press never sent -- a stuck keycode, or worse a stuck note.
+ */
+static action_t held[HELD_SLOTS];
 
 static uint16_t last_keys;
 static int32_t last_pos[ENC_COUNT];
@@ -78,6 +94,41 @@ static bool macro_enqueue_tap(uint8_t mods, uint16_t keycode) {
     return macro_enqueue(&inv);
 }
 
+/* --- Mode ----------------------------------------------------------------- */
+
+void actions_set_mode(uint8_t next) {
+    if (next == MODE_CYCLE) {
+        next = (uint8_t)((mode + 1) % MODE_COUNT);
+    }
+    if (next >= MODE_COUNT || next == mode) {
+        return;
+    }
+    mode = next;
+
+    /*
+     * Everything the outgoing layer had going, dropped -- unconditionally, not
+     * just for inputs we think are down. A key still physically held across the
+     * flip produces no new edge, and its release will find a cleared latch and
+     * do nothing, which is the point: it must not release under the new layer's
+     * binding. Pending detents go too; they were counted against the old
+     * layer's encoder actions.
+     */
+    for (uint i = 0; i < HELD_SLOTS; i++) {
+        hid_live_key((uint8_t)i, 0, 0, false);
+        held[i] = (action_t){ .type = ACTION_NONE };
+    }
+    for (uint i = 0; i < ENC_COUNT; i++) {
+        pending[i] = 0;
+    }
+
+    /* A running macro is left alone: macros are referenced by slot and are the
+     * same program in either mode. */
+}
+
+uint8_t actions_mode(void) {
+    return mode;
+}
+
 /* --- Dispatch ------------------------------------------------------------- */
 
 /*
@@ -101,10 +152,32 @@ static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down) {
             macros_dropped++;
         }
         break;
+    case ACTION_MODE:
+        if (down) {
+            actions_set_mode(a->arg8);
+        }
+        break;
     default:
-        /* ACTION_NONE, and the MIDI/mode values reserved for step 4. */
+        /* ACTION_NONE, and the MIDI values wired up below. */
         break;
     }
+}
+
+/*
+ * One edge of a held input. Latches the binding on the way down and replays the
+ * latched copy on the way up, so the two halves always agree even if the config
+ * changed in between.
+ */
+static void input_edge(uint8_t slot, const action_t *bound, bool down) {
+    if (down) {
+        held[slot] = *bound;
+        dispatch_hold(slot, bound, true);
+        return;
+    }
+
+    action_t was = held[slot];
+    held[slot] = (action_t){ .type = ACTION_NONE };
+    dispatch_hold(slot, &was, false);
 }
 
 /* One encoder detent. Returns false when the target queue was full, leaving the
@@ -219,6 +292,13 @@ static void macro_tick(void) {
 /* --- Task ----------------------------------------------------------------- */
 
 void actions_init(void) {
+    const detent_config_t *cfg = config_active();
+
+    mode = cfg->default_mode < MODE_COUNT ? cfg->default_mode : MODE_HID;
+    for (uint i = 0; i < HELD_SLOTS; i++) {
+        held[i] = (action_t){ .type = ACTION_NONE };
+    }
+
     last_keys = 0;
     q_head = 0;
     q_tail = 0;
@@ -245,7 +325,7 @@ void actions_task(void) {
         for (uint i = 0; i < CONFIG_KEYS; i++) {
             uint16_t bit = (uint16_t)(1u << i);
             if (changed & bit) {
-                dispatch_hold((uint8_t)i, &cfg->key[i], (keys & bit) != 0);
+                input_edge((uint8_t)i, &cfg->key[mode][i], (keys & bit) != 0);
             }
         }
         last_keys = keys;
@@ -256,7 +336,7 @@ void actions_task(void) {
         bool sw = encoder_switch((uint8_t)i);
         if (sw != last_sw[i]) {
             last_sw[i] = sw;
-            dispatch_hold((uint8_t)(CONFIG_KEYS + i), &cfg->enc_sw[i], sw);
+            input_edge((uint8_t)(CONFIG_KEYS + i), &cfg->enc_sw[mode][i], sw);
         }
 
         /* Rotation. Absolute positions diffed into a clamped pending count. */
@@ -272,11 +352,11 @@ void actions_task(void) {
         /* At most one detent per call: the queues downstream are shallow, and
          * the loop comes back around in microseconds. */
         if (pending[i] > 0) {
-            if (dispatch_rotation(&cfg->enc_cw[i])) {
+            if (dispatch_rotation(&cfg->enc_cw[mode][i])) {
                 pending[i]--;
             }
         } else if (pending[i] < 0) {
-            if (dispatch_rotation(&cfg->enc_ccw[i])) {
+            if (dispatch_rotation(&cfg->enc_ccw[mode][i])) {
                 pending[i]++;
             }
         }

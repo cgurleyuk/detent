@@ -25,6 +25,13 @@ void actions_init(void);
  * Call every main-loop iteration, before hid_task(). */
 void actions_task(void);
 
+/* The active binding layer, and the only way to change it -- a mode switch has
+ * to release what the outgoing layer was holding, so nothing else may assign to
+ * it. `next` may be MODE_CYCLE; out-of-range values are ignored. Called by
+ * ACTION_MODE and by the console's `m`. */
+void actions_set_mode(uint8_t next);
+uint8_t actions_mode(void);
+
 /* True while a macro is playing (console `s`). */
 bool actions_macro_active(void);
 

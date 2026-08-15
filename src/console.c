@@ -38,12 +38,22 @@ static void print_help(void) {
     printf("  ?  this help\n");
     printf("  s  current state (keys held, encoder positions)\n");
     printf("  d  dump the active config\n");
+    printf("  m  cycle the mode (binding layer)\n");
     printf("  r  reset the device\n");
     printf("  b  reboot into BOOTSEL (USB mass storage) for reflashing\n");
 }
 
+/* Labels for the binding layers. Cosmetic -- a mode is just an index, and
+ * nothing in the firmware branches on which one is active. */
+static const char *mode_name(uint8_t m) {
+    static const char *const names[MODE_COUNT] = { "hid", "midi" };
+    return m < MODE_COUNT ? names[m] : "?";
+}
+
 static void print_state(void) {
     uint16_t keys = matrix_state();
+
+    printf("mode: %u (%s)\n", actions_mode(), mode_name(actions_mode()));
 
     printf("keys:");
     if (!keys) {
@@ -84,6 +94,13 @@ static void print_action(const action_t *a) {
     case ACTION_MACRO:
         printf("macro slot=%u", a->arg8);
         break;
+    case ACTION_MODE:
+        if (a->arg8 == MODE_CYCLE) {
+            printf("mode  cycle");
+        } else {
+            printf("mode  %u (%s)", a->arg8, mode_name(a->arg8));
+        }
+        break;
     default:
         printf("type=%u (unimplemented)", a->type);
         break;
@@ -96,21 +113,29 @@ static void print_config(void) {
     printf("config: magic=%s v%u size=%u (built %u)\n",
            cfg->magic == CONFIG_MAGIC ? "ok" : "BAD",
            cfg->version, cfg->size, (unsigned)sizeof(detent_config_t));
+    printf("  default mode %u, midi ch %u vel %u cc %s\n",
+           cfg->default_mode, cfg->midi_channel + 1u, cfg->midi_velocity,
+           cfg->midi_cc_relative ? "relative" : "absolute");
 
-    for (uint i = 0; i < CONFIG_KEYS; i++) {
-        printf("  r%uc%u  ", i / MATRIX_COLS, i % MATRIX_COLS);
-        print_action(&cfg->key[i]);
-        printf("\n");
-    }
+    for (uint m = 0; m < MODE_COUNT; m++) {
+        printf("  mode %u (%s)%s\n", m, mode_name((uint8_t)m),
+               m == actions_mode() ? "  <- active" : "");
 
-    for (uint i = 0; i < ENC_COUNT; i++) {
-        printf("  enc%u cw  ", i);
-        print_action(&cfg->enc_cw[i]);
-        printf("\n  enc%u ccw ", i);
-        print_action(&cfg->enc_ccw[i]);
-        printf("\n  enc%u sw  ", i);
-        print_action(&cfg->enc_sw[i]);
-        printf("\n");
+        for (uint i = 0; i < CONFIG_KEYS; i++) {
+            printf("    r%uc%u  ", i / MATRIX_COLS, i % MATRIX_COLS);
+            print_action(&cfg->key[m][i]);
+            printf("\n");
+        }
+
+        for (uint i = 0; i < ENC_COUNT; i++) {
+            printf("    enc%u cw  ", i);
+            print_action(&cfg->enc_cw[m][i]);
+            printf("\n    enc%u ccw ", i);
+            print_action(&cfg->enc_ccw[m][i]);
+            printf("\n    enc%u sw  ", i);
+            print_action(&cfg->enc_sw[m][i]);
+            printf("\n");
+        }
     }
 
     printf("  macros:");
@@ -187,6 +212,12 @@ static void handle_command(int c) {
         break;
     case 'd':
         print_config();
+        break;
+    case 'm':
+        /* Through actions_set_mode(), never by assignment: the switch has to
+         * release whatever the outgoing layer was holding. */
+        actions_set_mode(MODE_CYCLE);
+        printf("mode: %u (%s)\n", actions_mode(), mode_name(actions_mode()));
         break;
     case 'b':
         reboot_to_bootsel();
