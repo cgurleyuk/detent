@@ -12,12 +12,14 @@
  * `working` -- which is the bug that would break drift detection.
  */
 
-import { DetentClient, type DeviceInfo, type SlotInfo } from "./proto/client";
+import { DetentClient, ProtoError, type DeviceInfo, type SlotInfo } from "./proto/client";
+import { FAULT_TEXT, STATUS } from "./proto/constants";
 import { crc32 } from "./proto/crc32";
 import { MockDevice } from "./proto/mock";
 import { TransportError, type Transport } from "./proto/transport";
 import { requestDevice } from "./proto/webhid";
-import { setCell, type Cell, type Table } from "./config/cells";
+import { locate, setCell, type Cell, type Location, type Table } from "./config/cells";
+import { validateConfig } from "./config/validate";
 
 export type Connection = "disconnected" | "connecting" | "connected";
 
@@ -47,6 +49,20 @@ export class Session {
    *  than letting someone think they are editing hardware. */
   isMock = $state(false);
 
+  /**
+   * The byte the device (or the local mirror) objected to, resolved back to the
+   * thing the user was editing.
+   *
+   * This is what `config_fault_t` is for: the firmware reports an offset
+   * precisely so a configurator can point at the cell rather than saying
+   * "invalid" and leaving someone to hunt.
+   */
+  fault = $state<{ text: string; where: Location } | null>(null);
+
+  /** Set when the board's config changed underneath us -- someone edited it
+   *  from the CDC console. Cleared by re-reading or by overwriting anyway. */
+  drift = $state(false);
+
   #client: DetentClient | null = null;
   #transport: Transport | null = null;
 
@@ -72,10 +88,17 @@ export class Session {
     }, false);
   }
 
-  /** Open a simulated board. The whole app works against this, which is how it
-   *  stays developable with no hardware. */
-  async connectMock(): Promise<void> {
-    await this.#open(async () => new MockDevice(), true);
+  /**
+   * Open a simulated board. The whole app works against this, which is how it
+   * stays developable with no hardware.
+   *
+   * Takes an optional device so a caller can keep a typed handle on it and
+   * drive the parts a real board would decide for itself -- `inputIdle`,
+   * `storageOk`, reply latency. That is what the tests do, and it beats casting
+   * the `Transport` back to something it is not.
+   */
+  async connectMock(device: MockDevice = new MockDevice()): Promise<void> {
+    await this.#open(async () => device, true);
   }
 
   async #open(make: () => Promise<Transport>, isMock: boolean): Promise<void> {
@@ -120,10 +143,13 @@ export class Session {
 
   /** Re-read the whole config, discarding local edits. */
   async reload(): Promise<void> {
+    this.error = null;
     await this.#run(async (client) => {
       const config = await client.readConfig();
       this.deviceCopy = config;
       this.working = config.slice();
+      this.drift = false;
+      this.fault = null;
     });
   }
 
@@ -168,22 +194,137 @@ export class Session {
     const next = current.slice();
     setCell(next, table, mode, index, cell);
     this.working = next;
+    this.fault = null;
   }
 
   /** Throw away local edits and go back to what the board has. */
   revert(): void {
     this.working = this.deviceCopy?.slice() ?? null;
+    this.fault = null;
+  }
+
+  /** What the local mirror of `config_validate()` makes of the working copy.
+   *  The device is still the authority; this is so the write button can be
+   *  disabled rather than failing. */
+  localFault = $derived.by(() => {
+    const working = this.working;
+    return working ? validateConfig(working) : null;
+  });
+
+  /* --- Writing ------------------------------------------------------------ */
+
+  /**
+   * Send the working copy to the board and commit it. RAM only -- it is lost on
+   * power-cycle until saved to a slot.
+   *
+   * Deliberately explicit rather than applying on every keystroke. There is no
+   * partial-write verb, so one cell costs a full read, write and apply; and
+   * every APPLY runs the firmware's `config_changed()`, which drops every
+   * latched binding, stops the macro player and releases sounding notes. Doing
+   * that thirty times while someone drags a slider would be audible.
+   *
+   * @param force overwrite even if the board changed underneath us.
+   */
+  async writeToDevice(force = false): Promise<boolean> {
+    const client = this.#client;
+    const working = this.working;
+    if (!client || !working) return false;
+
+    this.busy = true;
+    this.error = null;
+    try {
+      // Always check for drift immediately before writing. One frame, and it is
+      // what stops this from silently discarding a `bind` typed at the console.
+      if (!force && (await this.deviceChanged())) {
+        this.drift = true;
+        this.error = null;
+        return false;
+      }
+
+      await client.writeConfig(working);
+      await client.apply();
+
+      this.deviceCopy = working.slice();
+      this.drift = false;
+      this.fault = null;
+      this.error = null;
+      // active_slot and active_mode can both have moved.
+      this.info = await client.status();
+      return true;
+    } catch (error) {
+      this.#reportWriteFailure(error);
+      return false;
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Persist the live config to a flash slot. */
+  async saveToSlot(slot: number): Promise<boolean> {
+    const client = this.#client;
+    if (!client) return false;
+    this.busy = true;
+    this.error = null;
+    try {
+      await client.save(slot);
+      this.info = await client.status();
+      return true;
+    } catch (error) {
+      this.#reportWriteFailure(error);
+      return false;
+    } finally {
+      this.busy = false;
+      await this.refreshSlots();
+    }
+  }
+
+  #reportWriteFailure(error: unknown): void {
+    this.fault = null;
+
+    if (error instanceof ProtoError) {
+      if (error.status === STATUS.ERR_INVALID && error.fault) {
+        const where = locate(error.fault.offset);
+        const what = FAULT_TEXT[error.fault.code] ?? "an unknown problem";
+        this.fault = { text: what, where };
+        this.error = `The board refused this config: ${what} at ${where.label}.`;
+        return;
+      }
+      if (error.status === STATUS.ERR_BUSY) {
+        // Not a failure so much as bad timing, and the fix is obvious once
+        // said out loud.
+        this.error =
+          "The board is busy — a key is held, a shaft switch is down, or a macro " +
+          "is playing. Let go and try again.";
+        return;
+      }
+      if (error.status === STATUS.ERR_STORAGE) {
+        this.error =
+          "The board cannot write to flash: the firmware image has grown into the " +
+          "config region, so every slot verb refuses.";
+        return;
+      }
+    }
+    this.error = describe(error);
   }
 
   /* --- Plumbing ----------------------------------------------------------- */
 
+  /**
+   * Run one request, turning a throw into `error`.
+   *
+   * Deliberately does NOT clear `error` on success. Background refreshes go
+   * through here too, and `saveToSlot` refreshes the slot list in its `finally`
+   * -- so clearing on success meant a storage failure was reported and then
+   * immediately wiped by the refresh that followed it. Errors are cleared where
+   * a user action starts instead, which is the only place that knows the
+   * previous failure is no longer being looked at.
+   */
   async #run(action: (client: DetentClient) => Promise<void>): Promise<void> {
     const client = this.#client;
     if (!client) return;
     this.busy = true;
     try {
       await action(client);
-      this.error = null;
     } catch (error) {
       this.error = describe(error);
     } finally {
