@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Backup from "./ui/Backup.svelte";
   import BindingEditor from "./ui/BindingEditor.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
   import Keypad from "./ui/Keypad.svelte";
@@ -8,7 +9,7 @@
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
 
-  type Tab = "bindings" | "macros" | "slots";
+  type Tab = "bindings" | "macros" | "slots" | "backup";
   let tab = $state<Tab>("bindings");
 
   /** Which input the editor is showing. Null until something is picked. */
@@ -56,6 +57,7 @@
       </button>
       <button class:active={tab === "macros"} onclick={() => (tab = "macros")}>Macros</button>
       <button class:active={tab === "slots"} onclick={() => (tab = "slots")}>Slots</button>
+      <button class:active={tab === "backup"} onclick={() => (tab = "backup")}>Backup</button>
     </nav>
 
     {#if tab === "bindings"}
@@ -73,8 +75,10 @@
       </div>
     {:else if tab === "macros"}
       <MacroEditor />
-    {:else}
+    {:else if tab === "slots"}
       <SlotManager />
+    {:else}
+      <Backup />
     {/if}
 
     <div class="write">
