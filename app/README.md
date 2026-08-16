@@ -1,0 +1,92 @@
+# app
+
+The desktop configurator for `detent`, as a static web app over WebHID.
+
+## Why a web app
+
+One artifact covers Windows, macOS and Linux with no installer, no code signing
+and no notarization. The cost is that it runs in Chromium browsers only — Chrome,
+Edge, Brave. Firefox and Safari do not implement WebHID and there is no
+workaround. VIA, Oryx and Wootility all made the same trade.
+
+The firmware was built expecting this. `firmware/src/proto.h` explains why the
+config protocol got its own HID interface with a vendor usage page: Windows and
+macOS both refuse user-mode access to keyboard collections, and a vendor page is
+the one thing no OS claims. That decision is what makes a driverless,
+administrator-free configurator possible at all.
+
+## Running it
+
+```sh
+npm install
+npm test          # the whole suite, no hardware needed
+npm run typecheck
+```
+
+`scripts/check.sh` at the repo root runs both of those too, and skips them
+cleanly if `node_modules` is missing — the firmware must stay buildable on a
+machine with no JavaScript toolchain.
+
+WebHID needs a **secure context**: `https://` or `localhost`. `file://` is not
+one, so opening a built page straight off disk gives `navigator.hid === undefined`.
+On Linux, Chrome opens `/dev/hidrawN` like anything else, so it needs the same
+udev rule `scripts/detent_proto.py` documents in its docstring.
+
+## Layout
+
+```
+src/proto/      the wire: frames, CRC, transport, client, and a mock device
+src/config/     the payload: cell access, the bind grammar, validation
+```
+
+**`proto/transport.ts` is the seam.** Frames in, frames out, and nothing above it
+knows what a browser is. Two things follow, and both are why it exists:
+
+- `proto/mock.ts` implements it in pure TypeScript — the shared staging buffer,
+  all four `proto_state` values, every refusal `proto.c` can produce, in the
+  order it produces them. The whole app is developable and testable with no
+  board attached.
+- If this ever needs to be a native app, only that interface gets a new
+  implementation. Not one line of UI moves.
+
+**Constants are never hand-copied.** `proto/constants.ts` imports
+`protocol/constants.json`, which is generated from the firmware headers by a C
+program that reads them with `sizeof` and `offsetof`. See `protocol/README.md`
+for why: a hand-copied field offset was the one mistake nothing on the wire could
+catch.
+
+**The config is bytes.** It is held as the 2264 bytes the device sent and patched
+in place, never parsed into an object and rebuilt, because a round trip has to be
+byte-identical and the surest way to keep it that way is to never rebuild the
+struct.
+
+## The editing model
+
+A local working copy, with an explicit write. Not auto-apply.
+
+Every `APPLY` runs the firmware's `config_changed()`, which by design drops every
+latched binding, stops the macro player and releases sounding notes — so applying
+on each keystroke would be user-visible, quite apart from costing a full 2264-byte
+read and write per cell. Explicit apply also matches the firmware's own
+atomic-commit design: nothing touches the live config before the `APPLY` verb, so
+every way a transfer can end badly costs nothing.
+
+Because the CDC console can edit the config behind this app's back,
+`PROTO_CMD_READ_BEGIN` returns a CRC-32 of the live config in a single frame.
+That is the drift check: compare it before writing, and offer to re-read rather
+than silently overwriting someone's console edit.
+
+## Testing
+
+`npm test` covers the frame codec, the CRC against published check vectors, the
+cell accessors and their inverse, the `bind` grammar's round trip over every
+valid cell, the validation mirror against known-bad fixtures, and a contract test
+running the client against the mock through the same assertions
+`detent_proto.py selftest` makes against real firmware.
+
+One limit worth knowing: the mock and the client share `crc32.ts` and
+`validate.ts`, so the contract test cannot catch either of those diverging from
+the firmware — they would be wrong identically on both sides. What covers them is
+`crc32.test.ts`, pinned to published vectors, and `validate.test.ts`, whose fault
+codes and offsets are transcribed from `firmware/src/config.c` by hand. Past
+that, it takes hardware and `detent_proto.py selftest`.

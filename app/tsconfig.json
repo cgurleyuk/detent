@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "verbatimModuleSyntax": true,
+
+    // The config is handled as raw bytes and patched in place, so a lot of this
+    // code indexes DataViews and Uint8Arrays. noUncheckedIndexedAccess above is
+    // deliberate for that reason: an off-by-one in a cell offset should be a
+    // type error here rather than a corrupted config on the board.
+
+    // protocol/constants.json is imported directly rather than copied or
+    // regenerated into TypeScript. One file, generated from the firmware
+    // headers, read by every client -- a second artifact could go stale, and
+    // avoiding exactly that is the point of protocol/ existing.
+    "resolveJsonModule": true,
+    "allowJs": false,
+
+    "noEmit": true,
+    "skipLibCheck": true,
+    "isolatedModules": true
+  },
+  "include": ["src/**/*.ts", "../protocol/constants.json"]
+}

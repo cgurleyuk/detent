@@ -46,3 +46,15 @@ else
     echo "    ./scripts/gen_constants.sh > protocol/constants.json" >&2
     exit 1
 fi
+
+# The app, when it has been installed. Skipped rather than failed on a machine
+# with no node_modules, because the firmware half of this script must stay
+# runnable without a JavaScript toolchain -- that is the whole reason
+# constants.json is committed.
+echo
+echo "=== app ==="
+if [ -d app/node_modules ]; then
+    (cd app && npm run --silent typecheck && npm run --silent test)
+else
+    echo "skipped: app/node_modules is missing (run 'npm install' in app/)"
+fi

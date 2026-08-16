@@ -1,0 +1,17 @@
+{
+  "name": "detent-app",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Desktop configurator for the detent macro keypad, over WebHID",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "//": "Versions are pinned exactly, with no ^. Svelte 5's runes are new enough that most material online is for Svelte 4, so a minor bump arriving silently is worse here than the usual: it moves an API being learned from the repo's own notes. Same reasoning applied to everything else for consistency.",
+  "devDependencies": {
+    "typescript": "7.0.2",
+    "vitest": "4.1.10"
+  }
+}
