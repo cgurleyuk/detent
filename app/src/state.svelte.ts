@@ -18,7 +18,14 @@ import { crc32 } from "./proto/crc32";
 import { MockDevice } from "./proto/mock";
 import { TransportError, type Transport } from "./proto/transport";
 import { requestDevice } from "./proto/webhid";
-import { locate, setCell, type Cell, type Location, type Table } from "./config/cells";
+import {
+  locate,
+  setCell,
+  writeMacro,
+  type Cell,
+  type Location,
+  type Table,
+} from "./config/cells";
 import { validateConfig } from "./config/validate";
 
 export type Connection = "disconnected" | "connecting" | "connected";
@@ -193,6 +200,22 @@ export class Session {
     if (!current) return;
     const next = current.slice();
     setCell(next, table, mode, index, cell);
+    this.working = next;
+    this.fault = null;
+  }
+
+  /**
+   * Replace a macro slot. Same copy-patch-reassign as `editCell`.
+   *
+   * Whole-slot rather than per-step because inserting or deleting a step moves
+   * every step after it, and `writeMacro` also clears the tail -- which the
+   * firmware checks.
+   */
+  editMacro(slot: number, steps: readonly Cell[]): void {
+    const current = this.working;
+    if (!current) return;
+    const next = current.slice();
+    writeMacro(next, slot, steps);
     this.working = next;
     this.fault = null;
   }

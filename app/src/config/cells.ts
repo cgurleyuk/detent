@@ -124,6 +124,42 @@ export function macroLength(config: Uint8Array, slot: number): number {
   return MACRO_STEPS;
 }
 
+/** A macro slot's steps, up to but not including its terminating MACRO_END. */
+export function readMacro(config: Uint8Array, slot: number): Cell[] {
+  const steps: Cell[] = [];
+  for (let step = 0; step < macroLength(config, slot); step++) {
+    steps.push(getStep(config, slot, step));
+  }
+  return steps;
+}
+
+/**
+ * Replace a macro slot wholesale, zeroing everything past the last step.
+ *
+ * The zero-fill is not tidiness. The firmware validates every step in the slot,
+ * including the dead space past MACRO_END that the player never reaches --
+ * deliberately, so that an accepted config is canonical and an editor that
+ * shortens a macro cannot leave junk behind. Writing back a slot without
+ * clearing the tail would leave the old steps sitting there, and the next
+ * person to read the config would see a macro that is longer than the one that
+ * was saved.
+ *
+ * @throws RangeError if there are more steps than the slot can hold.
+ */
+export function writeMacro(config: Uint8Array, slot: number, steps: readonly Cell[]): void {
+  if (steps.length > MACRO_STEPS) {
+    throw new RangeError(`${steps.length} steps, max ${MACRO_STEPS}`);
+  }
+  for (let step = 0; step < MACRO_STEPS; step++) {
+    const value = steps[step];
+    writeCellAt(
+      config,
+      macroOffset(slot, step),
+      value ?? { type: 0, arg8: 0, arg16: 0 },
+    );
+  }
+}
+
 /* --- The settings block ---------------------------------------------------- */
 
 export interface Settings {

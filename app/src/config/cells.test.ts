@@ -17,9 +17,11 @@ import {
   locate,
   macroLength,
   macroOffset,
+  readMacro,
   setCell,
   setStep,
   tableSpan,
+  writeMacro,
 } from "./cells";
 
 const empty = () => new Uint8Array(CONFIG_SIZE);
@@ -180,5 +182,61 @@ describe("locate", () => {
     for (let offset = 0; offset < CONFIG_SIZE; offset++) {
       expect(locate(offset).kind).not.toBe("unknown");
     }
+  });
+});
+
+describe("readMacro / writeMacro", () => {
+  it("round-trips a macro", () => {
+    const config = empty();
+    const steps = [
+      { type: 3, arg8: 0, arg16: 0x07 },
+      { type: 4, arg8: 0, arg16: 250 },
+      { type: 3, arg8: 2, arg16: 0x08 },
+    ];
+    writeMacro(config, 5, steps);
+    expect(readMacro(config, 5)).toEqual(steps);
+    expect(macroLength(config, 5)).toBe(3);
+  });
+
+  it("zeroes the tail, so a shortened macro leaves nothing behind", () => {
+    // The firmware validates the dead space past MACRO_END on purpose, so that
+    // an accepted config is canonical. Writing a shorter macro over a longer
+    // one must not leave the old steps sitting there.
+    const config = empty();
+    writeMacro(config, 0, Array.from({ length: 6 }, () => ({ type: 3, arg8: 0, arg16: 4 })));
+    writeMacro(config, 0, [{ type: 3, arg8: 0, arg16: 4 }]);
+
+    expect(macroLength(config, 0)).toBe(1);
+    const tail = config.subarray(macroOffset(0, 1), macroOffset(0, MACRO_STEPS - 1) + 4);
+    expect(tail.every((b) => b === 0)).toBe(true);
+  });
+
+  it("writes an empty macro as an entirely zeroed slot", () => {
+    const config = empty();
+    writeMacro(config, 2, [{ type: 3, arg8: 0, arg16: 4 }]);
+    writeMacro(config, 2, []);
+    expect(readMacro(config, 2)).toEqual([]);
+    expect(macroLength(config, 2)).toBe(0);
+  });
+
+  it("does not touch a neighbouring slot", () => {
+    const config = empty();
+    writeMacro(config, 3, [{ type: 3, arg8: 0, arg16: 9 }]);
+    writeMacro(config, 2, Array.from({ length: MACRO_STEPS }, () => ({ type: 3, arg8: 0, arg16: 1 })));
+    expect(readMacro(config, 3)).toEqual([{ type: 3, arg8: 0, arg16: 9 }]);
+  });
+
+  it("fills the slot exactly, with no terminator to spare", () => {
+    const config = empty();
+    const full = Array.from({ length: MACRO_STEPS }, (_, i) => ({ type: 3, arg8: 0, arg16: i + 1 }));
+    writeMacro(config, 0, full);
+    expect(macroLength(config, 0)).toBe(MACRO_STEPS);
+    expect(readMacro(config, 0)).toEqual(full);
+  });
+
+  it("refuses more steps than the slot holds", () => {
+    const config = empty();
+    const tooMany = Array.from({ length: MACRO_STEPS + 1 }, () => ({ type: 3, arg8: 0, arg16: 4 }));
+    expect(() => writeMacro(config, 0, tooMany)).toThrow(RangeError);
   });
 });

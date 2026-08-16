@@ -8,10 +8,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { ACTION, CONFIG_SIZE, FAULT, OFF, SLOT_NONE } from "./proto/constants";
+import { ACTION, CONFIG_SIZE, FAULT, MACRO_OP, OFF, SLOT_NONE } from "./proto/constants";
 import { MockDevice } from "./proto/mock";
 import { Session } from "./state.svelte";
-import { cellOffset, getCell, setCell, setStep } from "./config/cells";
+import { cellOffset, getCell, readMacro, setCell, setStep } from "./config/cells";
 
 /** A session on a simulated board, plus the board itself -- so a test can set
  *  the things a real one decides for itself, like a held key. */
@@ -293,6 +293,53 @@ describe("saving to a slot", () => {
     device.storageOk = false;
     expect(await session.saveToSlot(0)).toBe(false);
     expect(session.error).toMatch(/cannot write to flash/i);
+  });
+});
+
+describe("macros", () => {
+  it("edits a macro slot and writes it to the board", async () => {
+    const { session } = await connected();
+    const steps = [
+      { type: MACRO_OP.TAP, arg8: 0, arg16: 0x0b },
+      { type: MACRO_OP.DELAY, arg8: 0, arg16: 200 },
+      { type: MACRO_OP.TAP, arg8: 0x02, arg16: 0x0c },
+    ];
+    session.editMacro(7, steps);
+    expect(session.dirty).toBe(true);
+
+    expect(await session.writeToDevice()).toBe(true);
+    await session.reload();
+    expect(readMacro(session.working!, 7)).toEqual(steps);
+  });
+
+  it("shortening a macro leaves no trace of the longer one", async () => {
+    const { session } = await connected();
+    session.editMacro(1, Array.from({ length: 8 }, () => ({ type: MACRO_OP.TAP, arg8: 0, arg16: 4 })));
+    await session.writeToDevice();
+
+    session.editMacro(1, [{ type: MACRO_OP.TAP, arg8: 0, arg16: 4 }]);
+    expect(await session.writeToDevice()).toBe(true);
+    await session.reload();
+    expect(readMacro(session.working!, 1)).toHaveLength(1);
+  });
+
+  it("rejects a delay the firmware would refuse, and says where", async () => {
+    const { session } = await connected();
+    // Past editMacro, which cannot produce this through the UI.
+    const broken = session.working!.slice();
+    setStep(broken, 2, 1, { type: MACRO_OP.DELAY, arg8: 0, arg16: 60000 });
+    session.working = broken;
+
+    expect(await session.writeToDevice()).toBe(false);
+    expect(session.fault?.where).toMatchObject({ kind: "macro", slot: 2, step: 1 });
+    expect(session.fault?.text).toBe("macro argument");
+  });
+
+  it("clears a slot", async () => {
+    const { session } = await connected();
+    session.editMacro(4, [{ type: MACRO_OP.TAP, arg8: 0, arg16: 4 }]);
+    session.editMacro(4, []);
+    expect(readMacro(session.working!, 4)).toEqual([]);
   });
 });
 

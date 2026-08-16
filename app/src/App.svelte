@@ -2,12 +2,13 @@
   import BindingEditor from "./ui/BindingEditor.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
   import Keypad from "./ui/Keypad.svelte";
+  import MacroEditor from "./ui/MacroEditor.svelte";
   import SlotManager from "./ui/SlotManager.svelte";
   import WriteBar from "./ui/WriteBar.svelte";
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
 
-  type Tab = "bindings" | "slots";
+  type Tab = "bindings" | "macros" | "slots";
   let tab = $state<Tab>("bindings");
 
   /** Which input the editor is showing. Null until something is picked. */
@@ -39,6 +40,8 @@
       tab = "bindings";
       selected = { table: where.table, index: where.index };
       session.viewMode = where.mode ?? session.viewMode;
+    } else if (where?.kind === "macro") {
+      tab = "macros";
     }
   });
 </script>
@@ -51,6 +54,7 @@
       <button class:active={tab === "bindings"} onclick={() => (tab = "bindings")}>
         Bindings
       </button>
+      <button class:active={tab === "macros"} onclick={() => (tab = "macros")}>Macros</button>
       <button class:active={tab === "slots"} onclick={() => (tab = "slots")}>Slots</button>
     </nav>
 
@@ -67,6 +71,8 @@
           </aside>
         {/if}
       </div>
+    {:else if tab === "macros"}
+      <MacroEditor />
     {:else}
       <SlotManager />
     {/if}
