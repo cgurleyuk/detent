@@ -142,21 +142,42 @@ Step 6 (config protocol):
 Verified on hardware 2026-08-16, over WSL2/usbipd, with `detent_proto.py`:
 enumeration (7 interfaces, keyboard endpoint still 16 bytes, reset still at 3,
 MIDI pair intact); handshake and board ID; a 41-chunk read whose CRC matches the
-host's `binascii.crc32` byte for byte; `selftest` 24/24, every refusal landing on
-the right status and the right offset; write + apply + read back byte-identical,
-with exactly one byte moved; a macro slot rewritten over the wire; four frames
-pipelined with no reply in between, all four answered, zero dropped; 200
-consecutive full reads, all identical and CRC-clean, 8200 frames with none
-dropped.
+host's `binascii.crc32` byte for byte; `selftest --destructive` 35/35, every
+refusal landing on the right status and the right offset; write + apply + read
+back byte-identical, with exactly one byte moved; a macro slot rewritten over the
+wire; four frames pipelined with no reply in between, all four answered, zero
+dropped; 200 consecutive full reads, all identical and CRC-clean, 8200 frames
+with none dropped.
+
+Flash, on a scratch slot that was backed up and restored: `save` advances the
+write counter and reads back byte-identical after a `defaults` has wiped RAM in
+between; `erase` empties a slot; `use` leaves the boot slot where it found it;
+50 consecutive saves in 2.7 s -- 50 erase+program cycles, each stalling the world
+~50 ms with interrupts off -- left the device answering and the slot readable.
+
+With a key physically held: `save` / `erase` / `name` / `load` / `defaults` /
+`apply` all answered `ERR_BUSY`, no slot's write counter moved, and the live
+config was untouched. Staging a whole config while held is allowed on purpose --
+only `apply` refuses, so a host can prepare a write and commit it the moment the
+board goes idle.
 
 **The roadmap's "done when" is met:** a key reconfigured from the host, typing
 the new character with nothing reflashed, and surviving a power cycle after
 `save` -- both confirmed at the keyboard by hand, on the Windows side, since a
 board attached to WSL cannot type into Windows apps.
 
-Still open. Everything below needs a held key, a deliberate flash write, or a
-Windows-side session -- nothing left is blocked on the protocol itself:
+Still open. Nothing here is blocked on the protocol; each needs a DAW, a Windows
+session, or a deliberate interruption:
 
+- **The sustain test**, and the only exercise anywhere of the `release_all()` CC
+  fix and the `held_ch[]` channel latch: in mode 1, hold enc0's shaft switch (a
+  DAW should see CC 64 = 127), and *while still holding it* type `load 1` on the
+  console. CC 64 = 0 must arrive, on the channel the press used. Before commit
+  `055907f` it never did and the pedal hung forever. Note this cannot go through
+  the protocol's `apply`, which refuses while anything is held -- the console's
+  `m` and `load` are the ungated paths, and are what the fix protects
+- **The latch test:** hold a key in mode 1, flip layers with the console's `m`,
+  release. No stuck note, no stuck key, `s` shows nothing held
 - Console, `s` / `r` / `b`, the 1200-baud touch and `picotool reboot` all still
   work: the reset interface must still be number 3
 - On Windows: keyboard, MIDI and the reset interface still bind as before, and
@@ -168,19 +189,9 @@ Windows-side session -- nothing left is blocked on the protocol itself:
 - Round-trip the two front ends: the console's `d` and `detent_proto.py dump`
   agree line for line, and a cell pasted from either into the console's `bind`
   leaves both unchanged
-- **The two busy refusals:** hold a key and `save 0` → `ERR_BUSY`, nothing
-  written; hold a key and `apply` → `ERR_BUSY`, the live config unchanged
 - Kill the harness mid-write (Ctrl-C between chunks), then `hello` and a full
   write: it succeeds, and the config was never half-applied. Same after an
   unplug/replug mid-write, with `hello` showing the transfer idle
-- **The sustain test:** in mode 1, hold enc0's shaft switch (CC 64 = 127) and
-  `apply` — it must refuse with `ERR_BUSY`. Then, holding it, use the console's
-  `m` and `load`: the DAW's sustain pedal must come back up, on the channel the
-  press used
-- **The latch test, over the wire:** hold a key in mode 1, `apply` a config that
-  rebinds that key, release. No stuck note, no stuck key, `s` shows nothing held
-- **Stress:** `save 0` over the wire fifty times: `seq` climbs in `slots`, and
-  HID, MIDI and the console all survive the repeated interrupts-off stalls
 - **Stress:** the 200-read loop again while typing on the board and turning both
   encoders — the automated run proved the frames, not the coexistence
 - Regression: with the harness idle but the device open, mode 0 still types hex
