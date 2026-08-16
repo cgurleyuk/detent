@@ -794,40 +794,91 @@ def cmd_selftest(args, link):
 
     if not args.destructive:
         print(f"\n{c.n - c.failed}/{c.n} passed "
-              f"(no config was changed; add --destructive for the round trip)")
+              f"(no config was changed; add --destructive to exercise flash)")
         return 1 if c.failed else 0
 
-    print("\nround trip")
-    before = get_cell(first, "key", 0, 0)
-    changed = set_cell(first, "key", 0, 0, (1, 0, 0x1E))  # HID_KEY_1
+    # --- flash ---
+    #
+    # Everything below writes flash, so it works on a slot it is allowed to
+    # destroy and puts the board back exactly as it found it. An earlier version
+    # used slot 0 unconditionally and "restored" by writing the compiled
+    # defaults, which quietly destroys whatever was actually in slot 0 -- on the
+    # first board it ran against, a rebound r3c3. Never assume a slot is
+    # expendable, and never assume the defaults are what was there.
+    slots = [link.slot_info(i) for i in range(info["slot_count"])]
+    if args.slot is not None:
+        target = args.slot
+    else:
+        target = next((s["slot"] for s in slots if not s["valid"]), None)
+        if target is None:
+            print("\nevery slot holds a config, so none is safe to overwrite.\n"
+                  "Name one explicitly with --slot N if you are sure.")
+            return 1
+    was_occupied = slots[target]["valid"]
+    boot_slot = info["boot_slot"]
+    print(f"\nflash (slot {target}, "
+          f"{'OCCUPIED -- will be restored' if was_occupied else 'empty'})")
+
+    # Capture the live config before touching anything, then the target slot's
+    # contents through it -- loading a slot is the only way to read one, so the
+    # live config is the vehicle and has to be put back afterwards.
+    live = link.read_config()
+    backup = None
+    if was_occupied:
+        link.request("load", arg=target)
+        backup = link.read_config()
+        link.write_config(live)
+        link.apply()
+
+    changed = set_cell(live, "key", 0, 0, (1, 0, 0x1E))  # HID_KEY_1
     link.write_config(changed)
     link.apply()
-    c.check("the config applied", True)
-    back = link.read_config()
-    c.check("what came back is byte-identical to what went out", back == changed,
-            "the round trip is not lossless")
+    c.check("apply changed the live config", link.read_config() == changed)
 
-    print("\n  *** press r0c0 in a text field: it must type 1, not 0 ***")
-    input("  press Enter when you have checked ")
+    before_seq = slots[target]["seq"]
+    link.request("save", arg=target)
+    info2 = link.slot_info(target)
+    c.check(f"save wrote slot {target}", info2["valid"] and
+            info2["payload_size"] == CONFIG_SIZE)
+    c.check("the slot's write counter advanced", info2["seq"] > before_seq,
+            f"{before_seq} -> {info2['seq']}")
 
-    link.request("save", arg=0)
-    c.check("saved to slot 0", True)
-    print("\n  *** unplug and replug the board (not a reset) ***")
-    input("  press Enter once it has re-enumerated ")
+    link.request("defaults")
+    c.check("defaults took effect in RAM", link.read_config() != changed)
+    link.request("load", arg=target)
+    c.check("the saved slot reads back byte-identical", link.read_config() == changed,
+            "what came out of flash is not what went in")
 
-    link.close()
-    time.sleep(0.5)
-    link = open_device(args)
-    after = link.read_config()
-    c.check("the change survived a power cycle", after == changed)
-    c.check("slot 0 is the active one", link.status()["active_slot"] == 0)
+    print(f"\nstress: 50 saves to slot {target}")
+    t0 = time.time()
+    for _ in range(50):
+        link.request("save", arg=target)
+    seq_after = link.slot_info(target)["seq"]
+    c.check("50 flash writes, each ~50 ms with interrupts off",
+            seq_after >= info2["seq"] + 50, f"seq {info2['seq']} -> {seq_after}")
+    c.check("the device still answers after them", link.hello()["proto_version"] == 1)
+    c.check("the slot is still readable", link.slot_info(target)["valid"])
+    print(f"  ({time.time() - t0:.1f}s)")
 
     print("\nrestore")
-    link.write_config(set_cell(after, "key", 0, 0, before))
+    if was_occupied:
+        link.write_config(backup)
+        link.apply()
+        link.request("save", arg=target)
+        c.check(f"slot {target} is back to what it held", link.read_config() == backup)
+    else:
+        link.request("erase", arg=target)
+        c.check(f"slot {target} is empty again", not link.slot_info(target)["valid"])
+
+    # `use` is the only verb here that moves persistent state the board boots
+    # from, so it is checked last and put straight back.
+    if boot_slot != SLOT_NONE and any(s["valid"] for s in slots):
+        link.request("use", arg=boot_slot)
+        c.check("the boot slot is unchanged", link.hello()["boot_slot"] == boot_slot)
+
+    link.write_config(live)
     link.apply()
-    link.request("save", arg=0)
-    c.check("the original binding is back",
-            get_cell(link.read_config(), "key", 0, 0) == before)
+    c.check("the live config is what it was at the start", link.read_config() == live)
     link.close()
 
     print(f"\n{c.n - c.failed}/{c.n} passed")
@@ -885,7 +936,10 @@ def main(argv=None):
 
     t = sub.add_parser("selftest", help="the whole wire contract")
     t.add_argument("--destructive", action="store_true",
-                   help="also do the round trip, which rewrites slot 0")
+                   help="also exercise flash, on an empty slot unless --slot says otherwise")
+    t.add_argument("--slot", type=int, default=None,
+                   help="which slot the flash tests may use; it is backed up and "
+                        "restored if it holds anything")
 
     args = p.parse_args(argv)
 
