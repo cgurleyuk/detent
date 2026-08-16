@@ -113,8 +113,9 @@ when something rewrites it. `src/config.h` defines the struct and is also the
 flash payload and the protocol payload: keep it free of SDK includes, POD,
 naturally aligned, and under 4096 bytes, and let the `static_assert`s at the
 bottom catch anything that moves. **Layout changes now cost a migration** — a
-bump invalidates every saved slot, and `scripts/detent_proto.py` mirrors the
-same constants and offsets, so it has to move in the same commit.
+bump invalidates every saved slot, and every host client has to move in the same
+commit. The mechanical half of that is one command: regenerate
+`protocol/constants.json` (see below), which `check.sh` will otherwise fail on.
 `config_validate()` is the semantic layer under all of this: it *rejects* rather
 than clamps, because byte-identical write-then-read is what the desktop app will
 be built on.
@@ -149,6 +150,31 @@ stop it, and every latched binding and sounding note has to be released. That
 makes a reload survivable, not free — so every verb that moves the config
 (`apply`, `load`, `defaults`, and the flash verbs) refuses while anything is
 held, via `actions_input_idle()`.
+
+## The wire constants (`protocol/`)
+
+Paths below are from the repo root again.
+
+Host clients do not hand-copy the firmware's constants. `protocol/gen_constants.c`
+is a host program that `#include`s the real `config.h`, `storage.h`, `proto.h`
+and `usb_ids.h` and prints every constant, `sizeof` and `offsetof` as JSON, so
+the numbers come from the compiler rather than from a person reading a header.
+
+- `./scripts/gen_constants.sh > protocol/constants.json` regenerates it.
+- `check.sh` regenerates to a pipe and diffs, and fails on any difference.
+- `protocol/constants.json` is **committed**, so clients work with no C
+  toolchain — which is exactly why the drift check has to exist.
+
+`src/usb_ids.h` is a fourth host-parsable header, under `config.h`'s rules, and
+exists only because VID/PID, the interface numbers and the config interface's
+usage page were previously locked inside `usb_descriptors.c` behind TinyUSB. The
+definitions moved; the `static_assert`s that tie them to TinyUSB and the SDK
+stayed in `usb_descriptors.c`, where those headers exist.
+
+What is deliberately *not* generated: the `bind` grammar (`parse_action` /
+`format_action`). That is control flow, not data, and stays reimplemented per
+language, pinned by a `parse(format(cell)) == cell` round-trip over every valid
+cell instead.
 
 ## Conventions
 

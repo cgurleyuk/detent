@@ -20,42 +20,15 @@
 
 #include "proto.h"
 #include "rawhid.h"
+/* VID/PID, the interface numbers and the config interface's usage page. Kept in
+ * a host-parsable header because protocol/gen_constants.c emits them for the
+ * Python client and the desktop app; the cross-checks against TinyUSB and the
+ * SDK stay here, below, where those headers exist. */
+#include "usb_ids.h"
 
 #include "pico/unique_id.h"
 #include "pico/usb_reset.h"
 #include "tusb.h"
-
-/*
- * Keep the Pi's VID/PID even though this is not a Pico: picotool's device
- * auto-detect whitelists exactly 0x2E8A:0x000A (and :0x0009), so any other pair
- * turns every `picotool reboot` into `picotool reboot --vid 0 ...`. The
- * manufacturer string stays "Raspberry Pi" for the same reason -- the VID is
- * theirs, and claiming otherwise under it would be worse than boring.
- */
-#define USBD_VID (0x2E8A)
-#define USBD_PID (0x000A)
-
-/*
- * Interface layout. Two hard constraints:
- *   - The CDC function must be first: stdio_usb talks to CDC instance 0 via
- *     the single-port tud_cdc_* aliases, and TinyUSB numbers instances in
- *     descriptor order. This holds forever, including when MIDI is added.
- *   - The reset interface number must equal PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF
- *     (pinned in CMakeLists.txt): the MS OS 2.0 descriptor tells Windows which
- *     interface gets WinUSB, and a mismatch binds WinUSB to whatever else sits
- *     there -- keyboard dead on Windows while Linux looks fine.
- *
- * MIDI is therefore appended at 4/5 rather than inserted: the reset interface
- * keeps its number and the pinned CMake define does not move. The config
- * protocol's HID interface is appended after MIDI for the same reason.
- */
-#define USBD_ITF_CDC       (0) /* occupies interfaces 0 and 1 */
-#define USBD_ITF_HID       (2)
-#define USBD_ITF_RPI_RESET (3)
-#define USBD_ITF_MIDI      (4) /* AudioControl */
-#define USBD_ITF_MIDI_MS   (5) /* MIDIStreaming */
-#define USBD_ITF_RAWHID    (6) /* the config protocol */
-#define USBD_ITF_MAX       (7)
 
 static_assert(USBD_ITF_CDC == 0,
               "stdio_usb is hardwired to CDC instance 0; the console CDC must stay first");
@@ -141,6 +114,13 @@ static const uint8_t usbd_hid_report_desc[] = {
 static const uint8_t usbd_rawhid_report_desc[] = {
     TUD_HID_REPORT_DESC_GENERIC_INOUT(PROTO_FRAME_SIZE),
 };
+
+/* usb_ids.h records the page a host filters on, but the descriptor above is
+ * what the host actually reads, and TinyUSB's macro is what writes it. Pin the
+ * two together: a host searching for 0xFF00 and a device advertising something
+ * else is a bug that presents as "no device found" with nothing to grep for. */
+static_assert(USBD_RAWHID_USAGE_PAGE == HID_USAGE_PAGE_VENDOR,
+              "usb_ids.h must record the page TUD_HID_REPORT_DESC_GENERIC_INOUT emits");
 
 #define USBD_DESC_LEN                                                          \
     (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_HID_DESC_LEN +               \

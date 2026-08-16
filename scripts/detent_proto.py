@@ -44,6 +44,8 @@ output should be diffable, and a spec pasted from either must work in both.
 
 import argparse
 import binascii
+import json
+import pathlib
 import struct
 import sys
 import time
@@ -91,76 +93,110 @@ class HidDev:
     def close(self):
         self._dev.close()
 
-# --- Mirrored from the firmware ------------------------------------------
+# --- Wire constants, generated from the firmware headers ------------------
 #
-# These shadow the static_asserts at the bottom of src/config.h and src/proto.h.
-# hello() checks every one of them against the device before any other verb
-# runs, so a layout change that was not mirrored here fails loudly instead of
-# writing 2264 wrong bytes.
+# Read from protocol/constants.json rather than typed here. That file is
+# produced by protocol/gen_constants.c, which #includes the real config.h,
+# storage.h, proto.h and usb_ids.h and prints sizeof and offsetof, so the
+# numbers come from the compiler that builds the firmware. scripts/check.sh
+# regenerates it and fails on any drift.
+#
+# This used to be a hand-maintained block, and it was only partly self-checking:
+# hello() compares four scalars against the device, but nothing on the wire
+# reports a *field offset*. A rearrangement inside detent_config_t that
+# preserved its size would have passed the handshake and then written 2264 bytes
+# into the wrong places. See protocol/README.md.
 
-VID, PID = 0x2E8A, 0x000A
+_CONSTANTS = pathlib.Path(__file__).resolve().parent.parent / "protocol" / "constants.json"
 
-PROTO_VERSION = 1
-FRAME_SIZE = 64
-HEADER_SIZE = 8
-DATA_SIZE = FRAME_SIZE - HEADER_SIZE  # 56
+try:
+    _C = json.loads(_CONSTANTS.read_text())
+except OSError as exc:
+    raise SystemExit(
+        f"cannot read {_CONSTANTS}: {exc}\n"
+        "Regenerate it with: ./scripts/gen_constants.sh > protocol/constants.json")
 
-CONFIG_VERSION = 2
-CONFIG_SIZE = 2264
-CONFIG_MAGIC = 0x544E4544
+_USB, _PROTO, _CFG, _STORAGE, _ENUM = (
+    _C["usb"], _C["proto"], _C["config"], _C["storage"], _C["enums"])
 
-MODE_COUNT = 2
-CONFIG_KEYS = 16
-MATRIX_COLS = 4
-ENC_COUNT = 2
-MACRO_SLOTS = 16
-MACRO_STEPS = 32
-STORAGE_NAME_LEN = 16
-SLOT_NONE = 0xFF
-MODE_CYCLE = 0xFF
-
-CHUNKS = (CONFIG_SIZE + DATA_SIZE - 1) // DATA_SIZE  # 41
-
-# Field offsets within detent_config_t.
-OFF_KEY = 8
-OFF_ENC_CW = 136
-OFF_ENC_CCW = 152
-OFF_ENC_SW = 168
-OFF_DEFAULT_MODE = 184
-OFF_RESERVED = 188
-OFF_MACRO = 216
+VID, PID = _USB["USBD_VID"], _USB["USBD_PID"]
 
 # The usage page the config interface declares. Vendor-defined, so that no OS
 # claims the collection for itself the way they claim keyboards.
-USAGE_PAGE = 0xFF00
-USAGE = 0x01
-RAWHID_INTERFACE = 6
+USAGE_PAGE = _USB["USBD_RAWHID_USAGE_PAGE"]
+USAGE = _USB["USBD_RAWHID_USAGE"]
+RAWHID_INTERFACE = _USB["USBD_ITF_RAWHID"]
 
-CMD = {
-    "hello": 0x01, "status": 0x02,
-    "read_begin": 0x10, "read_chunk": 0x11,
-    "write_begin": 0x20, "write_chunk": 0x21, "apply": 0x22,
-    "abort": 0x23, "defaults": 0x24,
-    "save": 0x30, "slot_info": 0x31, "load": 0x32,
-    "use": 0x33, "erase": 0x34, "name": 0x35,
-}
+PROTO_VERSION = _PROTO["PROTO_VERSION"]
+FRAME_SIZE = _PROTO["PROTO_FRAME_SIZE"]
+HEADER_SIZE = _PROTO["PROTO_HEADER_SIZE"]
+DATA_SIZE = _PROTO["PROTO_DATA_SIZE"]
+CHUNKS = _PROTO["PROTO_CHUNKS"]
 
-STATUS = {
-    0x00: "OK", 0x01: "ERR_CMD", 0x02: "ERR_SEQUENCE", 0x03: "ERR_ARG",
-    0x04: "ERR_SIZE", 0x05: "ERR_CRC", 0x06: "ERR_INVALID", 0x07: "ERR_BUSY",
-    0x08: "ERR_STORAGE", 0x09: "ERR_SLOT_EMPTY", 0x0A: "ERR_FLAGS",
-}
-OK = 0x00
-STATUS_INVALID = 0x06  # the one status that carries a config_fault_t
+CONFIG_VERSION = _CFG["CONFIG_VERSION"]
+CONFIG_SIZE = _CFG["CONFIG_SIZE"]
+CONFIG_MAGIC = _CFG["CONFIG_MAGIC"]
 
+MODE_COUNT = _CFG["MODE_COUNT"]
+CONFIG_KEYS = _CFG["CONFIG_KEYS"]
+MATRIX_COLS = _CFG["MATRIX_COLS"]
+ENC_COUNT = _CFG["ENC_COUNT"]
+MACRO_SLOTS = _CFG["MACRO_SLOTS"]
+MACRO_STEPS = _CFG["MACRO_STEPS"]
+SLOT_NONE = _CFG["CONFIG_SLOT_NONE"]
+MODE_CYCLE = _CFG["MODE_CYCLE"]
+STORAGE_NAME_LEN = _STORAGE["STORAGE_NAME_LEN"]
+
+# Field offsets within detent_config_t.
+_OFF = _CFG["offsets"]
+OFF_KEY = _OFF["OFF_KEY"]
+OFF_ENC_CW = _OFF["OFF_ENC_CW"]
+OFF_ENC_CCW = _OFF["OFF_ENC_CCW"]
+OFF_ENC_SW = _OFF["OFF_ENC_SW"]
+OFF_DEFAULT_MODE = _OFF["OFF_DEFAULT_MODE"]
+OFF_RESERVED = _OFF["OFF_RESERVED"]
+OFF_MACRO = _OFF["OFF_MACRO"]
+
+# Verb name -> wire value, from enum proto_cmd. The short names are this
+# script's command line, so they are derived rather than restated: PROTO_CMD_
+# comes off and the rest lowercases to exactly what the CLI accepts.
+CMD = {name[len("PROTO_CMD_"):].lower(): value
+       for name, value in _ENUM["proto_cmd"].items()}
+
+# Wire value -> the name proto.h gives it, for error messages.
+STATUS = {value: name[len("PROTO_"):] for name, value in _ENUM["proto_status"].items()}
+STATUS_CODE = {name[len("PROTO_"):]: value for name, value in _ENUM["proto_status"].items()}
+OK = STATUS_CODE["OK"]
+STATUS_INVALID = STATUS_CODE["ERR_INVALID"]  # the one that carries a config_fault_t
+
+# Values generated, wording local. The prose is for humans reading an error and
+# has no counterpart in the firmware, so only the numbers are worth generating.
+_FAULT_CODE = _ENUM["config_fault_code"]
 FAULT = {
-    0: "none", 1: "header", 2: "action type", 3: "action argument",
-    4: "macro op", 5: "macro argument", 6: "setting", 7: "reserved byte",
+    _FAULT_CODE["CONFIG_FAULT_NONE"]: "none",
+    _FAULT_CODE["CONFIG_FAULT_HEADER"]: "header",
+    _FAULT_CODE["CONFIG_FAULT_ACTION_TYPE"]: "action type",
+    _FAULT_CODE["CONFIG_FAULT_ACTION_ARG"]: "action argument",
+    _FAULT_CODE["CONFIG_FAULT_MACRO_OP"]: "macro op",
+    _FAULT_CODE["CONFIG_FAULT_MACRO_ARG"]: "macro argument",
+    _FAULT_CODE["CONFIG_FAULT_SETTING"]: "setting",
+    _FAULT_CODE["CONFIG_FAULT_RESERVED"]: "reserved byte",
 }
+
+# Short names, keyed off the generated wire values. These words are the console's
+# `bind` grammar, not data from the firmware -- protocol/README.md explains why
+# the grammar stays reimplemented per language while its numbers do not.
+ACTION = {name[len("ACTION_"):]: value for name, value in _ENUM["action_type"].items()}
+MACRO_OP = {name[len("MACRO_"):]: value for name, value in _ENUM["macro_op"].items()}
 
 ACTION_NAMES = {
-    0: "none", 1: "key", 2: "cons", 3: "macro",
-    4: "note", 5: "cc", 6: "mode",
+    ACTION["NONE"]: "none",
+    ACTION["KEY"]: "key",
+    ACTION["CONSUMER"]: "cons",
+    ACTION["MACRO"]: "macro",
+    ACTION["MIDI_NOTE"]: "note",
+    ACTION["MIDI_CC"]: "cc",
+    ACTION["MODE"]: "mode",
 }
 
 # The four verbs that erase and program a flash sector. Each stalls the device
@@ -262,11 +298,17 @@ class Detent:
                 ) if got != want
             ]
             if mismatches:
-                detail = "; ".join(f"{n}: device {g}, this script {w}"
+                detail = "; ".join(f"{n}: device {g}, this checkout {w}"
                                    for n, g, w in mismatches)
+                # These four come from protocol/constants.json now, which is
+                # generated from the headers in this checkout and checked for
+                # drift by scripts/check.sh. So a mismatch here is not a stale
+                # copy any more -- it means the board is running different
+                # firmware than this tree builds. Reflash it, or check out the
+                # revision it was built from.
                 raise SystemExit(
-                    f"this script does not match the firmware -- {detail}\n"
-                    "Update the mirrored constants at the top of this file.")
+                    f"the board is not running this firmware -- {detail}\n"
+                    "Reflash it, or switch to the revision it was built from.")
         return info
 
     def status(self):
@@ -412,37 +454,40 @@ def parse_action(tokens):
         raise ValueError(f"usage: {form}")
 
     if verb == "none":
-        return (0, 0, 0)
+        return (ACTION["NONE"], 0, 0)
     if verb == "key":
         if len(args) == 1:
-            return (1, 0, parse_number(args[0], 0xFF))
+            return (ACTION["KEY"], 0, parse_number(args[0], 0xFF))
         if len(args) == 2:
-            return (1, parse_number(args[0], 0xFF), parse_number(args[1], 0xFF))
+            return (ACTION["KEY"], parse_number(args[0], 0xFF),
+                    parse_number(args[1], 0xFF))
         arity("key <keycode>   or   key <modifiers> <keycode>")
     if verb == "cons":
         if len(args) != 1:
             arity("cons <usage>")
-        return (2, 0, parse_number(args[0], 0xFFFF))
+        return (ACTION["CONSUMER"], 0, parse_number(args[0], 0xFFFF))
     if verb == "macro":
         if len(args) != 1:
             arity("macro <slot>")
-        return (3, parse_number(args[0], MACRO_SLOTS - 1), 0)
+        return (ACTION["MACRO"], parse_number(args[0], MACRO_SLOTS - 1), 0)
     if verb == "note":
         if len(args) == 1:
-            return (4, 0, parse_number(args[0], 127))
+            return (ACTION["MIDI_NOTE"], 0, parse_number(args[0], 127))
         if len(args) == 2:
-            return (4, parse_number(args[1], 127), parse_number(args[0], 127))
+            return (ACTION["MIDI_NOTE"], parse_number(args[1], 127),
+                    parse_number(args[0], 127))
         arity("note <note>   or   note <note> <velocity>")
     if verb == "cc":
         if len(args) != 2:
             arity("cc <cc> <value>")
-        return (5, parse_number(args[0], 127), parse_number(args[1], 127))
+        return (ACTION["MIDI_CC"], parse_number(args[0], 127),
+                parse_number(args[1], 127))
     if verb == "mode":
         if len(args) != 1:
             arity("mode <mode>   or   mode cycle")
         if args[0].lower() == "cycle":
-            return (6, MODE_CYCLE, 0)
-        return (6, parse_number(args[0], MODE_COUNT - 1), 0)
+            return (ACTION["MODE"], MODE_CYCLE, 0)
+        return (ACTION["MODE"], parse_number(args[0], MODE_COUNT - 1), 0)
     raise ValueError(f"unknown action '{verb}'")
 
 
@@ -450,19 +495,19 @@ def format_action(cell):
     """The exact text console.c's print_action() emits, so `dump` and `d` are
     diffable and either one's output pastes into either one's `bind`."""
     kind, arg8, arg16 = cell
-    if kind == 0:
+    if kind == ACTION["NONE"]:
         return "none"
-    if kind == 1:
+    if kind == ACTION["KEY"]:
         return f"key   0x{arg8:02x} 0x{arg16:02x}"
-    if kind == 2:
+    if kind == ACTION["CONSUMER"]:
         return f"cons  0x{arg16:04x}"
-    if kind == 3:
+    if kind == ACTION["MACRO"]:
         return f"macro {arg8}"
-    if kind == 4:
+    if kind == ACTION["MIDI_NOTE"]:
         return f"note  {arg16} {arg8}"
-    if kind == 5:
+    if kind == ACTION["MIDI_CC"]:
         return f"cc    {arg8} {arg16}"
-    if kind == 6:
+    if kind == ACTION["MODE"]:
         return "mode  cycle" if arg8 == MODE_CYCLE else f"mode  {arg8}"
     return f"type={kind} (unimplemented)"
 
@@ -640,7 +685,7 @@ def cmd_dump(args, link):
         steps = 0
         while steps < MACRO_STEPS:
             op = blob[OFF_MACRO + (s * MACRO_STEPS + steps) * 4]
-            if op == 0:
+            if op == MACRO_OP["END"]:
                 break
             steps += 1
         if steps:
@@ -712,7 +757,7 @@ class Checker:
 
 def cmd_selftest(args, link):
     c = Checker()
-    bad = 0x06  # ERR_INVALID
+    bad = STATUS_INVALID
 
     print("handshake")
     info = link.hello()
@@ -738,38 +783,44 @@ def cmd_selftest(args, link):
     c.check("a second read is byte-identical", link.read_config() == first)
 
     print("\nrefusals")
-    c.refuses("undersized WRITE_BEGIN", 0x04,
+    c.refuses("undersized WRITE_BEGIN", STATUS_CODE["ERR_SIZE"],
               lambda: link.request("write_begin", arg=2000, data=b"\0" * 4))
-    c.refuses("APPLY with nothing staged", 0x02, lambda: link.request("apply"))
-    c.refuses("unknown command", 0x01, lambda: link.request("hello", raw_cmd=0x7F))
-    c.refuses("non-zero reserved flags", 0x0A, lambda: link.request("status", flags=1))
-    c.refuses("slot 9", 0x03, lambda: link.request("save", arg=9))
+    c.refuses("APPLY with nothing staged", STATUS_CODE["ERR_SEQUENCE"],
+              lambda: link.request("apply"))
+    c.refuses("unknown command", STATUS_CODE["ERR_CMD"],
+              lambda: link.request("hello", raw_cmd=0x7F))
+    c.refuses("non-zero reserved flags", STATUS_CODE["ERR_FLAGS"],
+              lambda: link.request("status", flags=1))
+    c.refuses("slot 9", STATUS_CODE["ERR_ARG"], lambda: link.request("save", arg=9))
 
     def out_of_order():
         link.request("write_begin", arg=CONFIG_SIZE, data=struct.pack("<I", 0))
         link.request("write_chunk", arg=0, data=first[:DATA_SIZE])
         link.request("write_chunk", arg=2, data=first[2 * DATA_SIZE:3 * DATA_SIZE])
-    c.refuses("a skipped write chunk", 0x02, out_of_order)
+    c.refuses("a skipped write chunk", STATUS_CODE["ERR_SEQUENCE"], out_of_order)
 
     def interleaved():
         link.request("write_begin", arg=CONFIG_SIZE, data=struct.pack("<I", 0))
         link.request("write_chunk", arg=0, data=first[:DATA_SIZE])
         link.request("read_begin")  # seizes the buffer, abandoning the write
         link.request("write_chunk", arg=1, data=first[DATA_SIZE:2 * DATA_SIZE])
-    c.refuses("a read interleaved into a write", 0x02, interleaved)
+    c.refuses("a read interleaved into a write", STATUS_CODE["ERR_SEQUENCE"], interleaved)
     link.request("abort")
 
     def wrong_crc():
         link.write_config(first, crc=0xDEADBEEF)
         link.apply()
-    c.refuses("a payload that fails its CRC", 0x05, wrong_crc)
+    c.refuses("a payload that fails its CRC", STATUS_CODE["ERR_CRC"], wrong_crc)
     c.check("the config survived the bad CRC", link.read_config() == first)
 
     # Each of these must be named precisely: the offset is how a configurator
     # points at the cell the user got wrong.
     for what, mutate, off in (
+        # 99 is deliberately not a value of enum action_type, and must stay a
+        # literal for that reason -- naming it would imply it exists.
         ("an unknown action type", lambda b: set_cell(b, "key", 0, 0, (99, 0, 0)), OFF_KEY),
-        ("a keycode above 0xFF", lambda b: set_cell(b, "key", 0, 0, (1, 0, 0x11E)), OFF_KEY),
+        ("a keycode above 0xFF",
+         lambda b: set_cell(b, "key", 0, 0, (ACTION["KEY"], 0, 0x11E)), OFF_KEY),
         ("a non-zero reserved byte",
          lambda b: b[:OFF_RESERVED] + b"\x01" + b[OFF_RESERVED + 1:], OFF_RESERVED),
         ("an unknown macro op",

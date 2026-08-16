@@ -29,3 +29,20 @@ cd "$(dirname "$0")/.."
     ls -la build/dev/detent_fw.uf2 build/release/detent_fw.uf2
     arm-none-eabi-size build/dev/detent_fw.elf
 )
+
+# protocol/constants.json is committed so that clients work without a C
+# toolchain, which means it can go stale. This is the check that stops that: it
+# regenerates from the headers and fails on any difference. Without it the
+# committed file is just one more copy of the constants to forget about, which
+# is the exact problem it was added to solve.
+echo
+echo "=== protocol constants ==="
+if ./scripts/gen_constants.sh | diff -u protocol/constants.json -; then
+    echo "constants.json matches the firmware headers"
+else
+    echo >&2
+    echo "constants.json is stale. Regenerate it in the same commit as the" >&2
+    echo "header change that moved it:" >&2
+    echo "    ./scripts/gen_constants.sh > protocol/constants.json" >&2
+    exit 1
+fi

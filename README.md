@@ -66,15 +66,19 @@ firmware/
   src/proto.h           the config protocol: wire format, verbs, statuses
   src/proto.c           what a frame means: the state machine and the verbs
   src/usb_descriptors.c composite descriptors: CDC + HID + reset + MIDI + config
+  src/usb_ids.h         VID/PID, interface numbers, config usage page
   src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
-scripts/check.sh        configure + build both presets
+protocol/
+  gen_constants.c       prints the wire constants from the headers, as JSON
+  constants.json        the generated result, committed, checked for drift
+  README.md             why the constants are generated and not copied
+scripts/check.sh        build both presets, then check constants.json
+scripts/gen_constants.sh  regenerate (or verify) constants.json
 scripts/detent_proto.py host side of the config protocol, and its test harness
 ai/                     project knowledge (plan, tasks, learnings)
 ```
 
-Two more trees arrive with the desktop app, each in the commit that fills it:
-`protocol/`, holding wire constants generated from the firmware headers so no
-client hand-copies them, and `app/`, the configurator itself.
+`app/`, the desktop configurator, arrives in the commit that fills it.
 
 ## Building
 
@@ -83,7 +87,7 @@ first configure. No `PICO_SDK_PATH` and no submodules: CMake fetches pico-sdk
 2.3.0 into `firmware/.deps/` itself.
 
 ```sh
-./scripts/check.sh          # both presets, plus a size report
+./scripts/check.sh          # both presets, a size report, and the constants check
 # or, from firmware/:
 cmake --preset dev && cmake --build --preset dev
 ```
@@ -234,6 +238,12 @@ The same script runs on Windows (`py detent_proto.py ...`) and under WSL2 with
 the board attached via usbipd-win. Its `bind` grammar and `dump` output are
 deliberately identical to the console's, so a spec pasted from either works in
 both — and the two dumps should be diffable line for line.
+
+It does not carry its own copy of the firmware's constants. Sizes, offsets and
+wire values are read from `protocol/constants.json`, which is generated from the
+headers themselves and checked for drift by `check.sh`; see `protocol/README.md`
+for why a hand-copied field offset was the one mistake nothing on the wire could
+catch.
 
 Everything staged over the wire is checked before it is allowed to matter: a
 CRC over the whole payload, then a semantic pass that refuses an out-of-range
