@@ -145,45 +145,31 @@ MIDI pair intact); handshake and board ID; a 41-chunk read whose CRC matches the
 host's `binascii.crc32` byte for byte; `selftest` 24/24, every refusal landing on
 the right status and the right offset; write + apply + read back byte-identical,
 with exactly one byte moved; a macro slot rewritten over the wire; four frames
-pipelined with no reply in between, all four answered, zero dropped. What is
-left below needs a flash write, a held key, or a human watching what gets typed.
+pipelined with no reply in between, all four answered, zero dropped; 200
+consecutive full reads, all identical and CRC-clean, 8200 frames with none
+dropped.
 
-- Enumeration before any frame: `lsusb -d 2e8a:000a -v` shows **7** interfaces,
-  a second HID at 6 carrying an interrupt IN *and* OUT endpoint, and the keyboard
-  at 2 still reporting `wMaxPacketSize 16` — that last one is the test that
-  `CFG_TUD_HID_EP_BUFSIZE` going to 64 did not leak into the keyboard's
-  descriptor
+**The roadmap's "done when" is met:** a key reconfigured from the host, typing
+the new character with nothing reflashed, and surviving a power cycle after
+`save` -- both confirmed at the keyboard by hand, on the Windows side, since a
+board attached to WSL cannot type into Windows apps.
+
+Still open. Everything below needs a held key, a deliberate flash write, or a
+Windows-side session -- nothing left is blocked on the protocol itself:
+
 - Console, `s` / `r` / `b`, the 1200-baud touch and `picotool reboot` all still
   work: the reset interface must still be number 3
-- `ls /dev/hidraw*` shows one more node than before, and
-  `scripts/detent_proto.py list` picks the right one and says why
 - On Windows: keyboard, MIDI and the reset interface still bind as before, and
   the config interface appears as a plain HID device with no driver prompt. This
   is the fourth interface layout under 2e8a:000a — expect to uninstall stale
   entries first (Device Manager, show hidden devices)
 - On Windows **without** administrator, `detent_proto.py hello` finds the config
   interface and *skips* the keyboard interface rather than failing on it
-- `detent_proto.py hello` reports proto 1, config v2, 2264 bytes in 41 chunks,
-  and a `board_id` matching the CDC serial string
-- `detent_proto.py read` twice: byte-identical, both matching the CRC the device
-  declared
-- **The round trip:** `detent_proto.py bind 0 r0c0 key 0x1e`, then press r0c0 in
-  a text field — it types `1`, not `0`, with nothing reflashed. **This is the
-  roadmap's "done when"**
-- Then `detent_proto.py save 0`, unplug and replug (not `r`): r0c0 still types
-  `1`, and the console's `d` agrees with `detent_proto.py dump` line for line
-- Edit a macro *step* over the wire, which the console cannot do: rewrite slot 0
-  to type `wire` instead of `detent`, apply, press r3c3
-- Round-trip the two front ends: paste a cell from `detent_proto.py dump` into
-  the console's `bind` and confirm both dumps are unchanged
-- **Refusals, each with its exact status:** hold a key and `save 0` →
-  `ERR_BUSY`, nothing written; hold a key and `apply` → `ERR_BUSY`, the live
-  config unchanged; corrupt one payload byte → `ERR_CRC` and the next `read` is
-  unchanged; `key[0][0].type = 99` → `ERR_INVALID` at offset 8; `reserved[0] = 1`
-  → `ERR_INVALID` at offset 188; `save 9` → `ERR_ARG`; `load` an empty slot →
-  `ERR_SLOT_EMPTY`
-- Interleave a read into a half-finished write: the write is abandoned, the next
-  `WRITE_CHUNK` gets `ERR_SEQUENCE`, and a `hello` recovers
+- Round-trip the two front ends: the console's `d` and `detent_proto.py dump`
+  agree line for line, and a cell pasted from either into the console's `bind`
+  leaves both unchanged
+- **The two busy refusals:** hold a key and `save 0` → `ERR_BUSY`, nothing
+  written; hold a key and `apply` → `ERR_BUSY`, the live config unchanged
 - Kill the harness mid-write (Ctrl-C between chunks), then `hello` and a full
   write: it succeeds, and the config was never half-applied. Same after an
   unplug/replug mid-write, with `hello` showing the transfer idle
@@ -193,14 +179,10 @@ left below needs a flash write, a held key, or a human watching what gets typed.
   press used
 - **The latch test, over the wire:** hold a key in mode 1, `apply` a config that
   rebinds that key, release. No stuck note, no stuck key, `s` shows nothing held
-- **Stress:** `detent_proto.py read` 200 times in a loop while typing on the
-  board and turning both encoders. Every read verifies its CRC, no keystroke is
-  dropped, the console event stream keeps flowing, and `s` shows `0 dropped`
 - **Stress:** `save 0` over the wire fifty times: `seq` climbs in `slots`, and
   HID, MIDI and the console all survive the repeated interrupts-off stalls
-- **Stress:** fire two frames back to back without waiting for the first reply.
-  The device answers both, or reports the loss in `rx_dropped` — never wedges,
-  and never answers the wrong `seq`
+- **Stress:** the 200-read loop again while typing on the board and turning both
+  encoders — the automated run proved the frames, not the coexistence
 - Regression: with the harness idle but the device open, mode 0 still types hex
   digits with no terminal attached, the `r3c3` macro still plays, both encoders
   still move volume and track, mode 1 still sounds notes in a DAW, and every

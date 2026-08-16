@@ -105,6 +105,13 @@ chunked read and write around one staging buffer, apply, abort, defaults, and
 the six slot verbs the console already had. The slot verbs are one-liners over
 `config.c` and `storage.c`, and step 7 needs every one of them.
 
+Proven on hardware 2026-08-16: a key rebound from the host types the new
+character with nothing reflashed, and survives a power cycle after `save`. The
+one bug worth remembering was not in the protocol but under it — the transfer
+reset itself whenever a response was in flight, because the "is a host there"
+check was `tud_hid_n_ready()`, which also means "endpoint idle". The fix was to
+delete the question: state now changes only in response to a request.
+
 ### 7. Desktop app
 
 Windows first, macOS later. Pure UI over the proven protocol — framework choice
