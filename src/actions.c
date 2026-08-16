@@ -51,6 +51,16 @@ static uint8_t mode;
  */
 static action_t held[HELD_SLOTS];
 
+/*
+ * The MIDI channel each held input used on its press edge, latched for the same
+ * reason the binding is: config_active()->midi_channel can move while a key is
+ * down (`set ch`, a slot load, the host applying a config), and a release that
+ * read it fresh would send its Note Off or its CC 0 on a channel the press never
+ * touched. midi.c already stores a channel per sounding note, so this only
+ * matters for CC -- but it is one byte per input and it makes the latch total.
+ */
+static uint8_t held_ch[HELD_SLOTS];
+
 static uint16_t last_keys;
 static int32_t last_pos[ENC_COUNT];
 static bool last_sw[ENC_COUNT];
@@ -106,6 +116,34 @@ static bool macro_enqueue_tap(uint8_t mods, uint16_t keycode) {
 
 /* --- Mode ----------------------------------------------------------------- */
 
+/*
+ * Everything the outgoing layer had going, dropped -- unconditionally, not just
+ * for inputs we think are down. A key still physically held across the flip
+ * produces no new edge, and its release will find a cleared latch and do
+ * nothing, which is the point: it must not release under the new layer's
+ * binding. Pending detents go too; they were counted against the old layer's
+ * encoder actions.
+ *
+ * A held ACTION_MIDI_CC is the one thing that has to be replayed rather than
+ * merely forgotten. midi_all_notes_off() covers notes because midi.c tracks
+ * what is sounding, but nothing tracks a CC -- dispatch_hold() sends the value
+ * on press and 0 on release, and clearing the latch first means that 0 is never
+ * sent by anyone. The DAW's sustain pedal would stay down forever.
+ */
+static void release_all(void) {
+    for (uint i = 0; i < HELD_SLOTS; i++) {
+        if (held[i].type == ACTION_MIDI_CC) {
+            (void)midi_cc(held_ch[i], held[i].arg8, 0);
+        }
+        hid_live_key((uint8_t)i, 0, 0, false);
+        held[i] = (action_t){ .type = ACTION_NONE };
+    }
+    for (uint i = 0; i < ENC_COUNT; i++) {
+        pending[i] = 0;
+    }
+    midi_all_notes_off();
+}
+
 void actions_set_mode(uint8_t next) {
     if (next == MODE_CYCLE) {
         next = (uint8_t)((mode + 1) % MODE_COUNT);
@@ -115,22 +153,7 @@ void actions_set_mode(uint8_t next) {
     }
     mode = next;
 
-    /*
-     * Everything the outgoing layer had going, dropped -- unconditionally, not
-     * just for inputs we think are down. A key still physically held across the
-     * flip produces no new edge, and its release will find a cleared latch and
-     * do nothing, which is the point: it must not release under the new layer's
-     * binding. Pending detents go too; they were counted against the old
-     * layer's encoder actions.
-     */
-    for (uint i = 0; i < HELD_SLOTS; i++) {
-        hid_live_key((uint8_t)i, 0, 0, false);
-        held[i] = (action_t){ .type = ACTION_NONE };
-    }
-    for (uint i = 0; i < ENC_COUNT; i++) {
-        pending[i] = 0;
-    }
-    midi_all_notes_off();
+    release_all();
 
     /* A running macro is left alone: macros are referenced by slot and are the
      * same program in either mode. */
@@ -145,8 +168,9 @@ uint8_t actions_mode(void) {
 /*
  * A held input (matrix key or encoder shaft switch), on either edge.
  * `live_slot` is the key index, or CONFIG_KEYS + n for encoder n's switch.
+ * `ch` is the MIDI channel latched on the press edge -- see held_ch[].
  */
-static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down) {
+static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down, uint8_t ch) {
     switch (a->type) {
     case ACTION_KEY:
         hid_live_key(live_slot, a->arg8, (uint8_t)a->arg16, down);
@@ -169,16 +193,14 @@ static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down) {
         }
         break;
     case ACTION_MIDI_NOTE: {
-        const detent_config_t *cfg = config_active();
-        uint8_t vel = a->arg8 ? a->arg8 : cfg->midi_velocity;
-        (void)midi_note(cfg->midi_channel, (uint8_t)a->arg16, vel, down);
+        uint8_t vel = a->arg8 ? a->arg8 : config_active()->midi_velocity;
+        (void)midi_note(ch, (uint8_t)a->arg16, vel, down);
         break;
     }
     case ACTION_MIDI_CC:
         /* Value on press, 0 on release: a held CC is a momentary switch, which
          * is what a sustain pedal wants and what a DAW's "learn" expects. */
-        (void)midi_cc(config_active()->midi_channel, a->arg8,
-                      down ? (uint8_t)a->arg16 : 0);
+        (void)midi_cc(ch, a->arg8, down ? (uint8_t)a->arg16 : 0);
         break;
     default:
         /* ACTION_NONE, and anything a newer host wrote that we do not know. */
@@ -230,13 +252,14 @@ static bool dispatch_cc_step(const detent_config_t *cfg, const action_t *a, int 
 static void input_edge(uint8_t slot, const action_t *bound, bool down) {
     if (down) {
         held[slot] = *bound;
-        dispatch_hold(slot, bound, true);
+        held_ch[slot] = config_active()->midi_channel;
+        dispatch_hold(slot, bound, true, held_ch[slot]);
         return;
     }
 
     action_t was = held[slot];
     held[slot] = (action_t){ .type = ACTION_NONE };
-    dispatch_hold(slot, &was, false);
+    dispatch_hold(slot, &was, false, held_ch[slot]);
 }
 
 /* One encoder detent, `dir` being +1 clockwise and -1 counter-clockwise.
@@ -366,6 +389,37 @@ static void macro_tick(void) {
     }
 }
 
+/* --- Config reload -------------------------------------------------------- */
+
+/*
+ * The config underneath us just changed -- a slot was loaded, the defaults were
+ * restored, or the console (step 6: the host) edited a cell.
+ *
+ * The latch in held[] already protects a held key from a table that moves under
+ * it, but the macro player does not have that property: macro_program() hands
+ * back a pointer *into* the live config and the player walks it across many
+ * main-loop iterations. A reload mid-play would swap the steps out underneath
+ * it, so the player is stopped rather than trusted. macro_finish() is what
+ * makes that safe to do at any step -- it drops the macro layer wholesale, so a
+ * modifier pressed by step 3 of an aborted macro cannot survive.
+ */
+void actions_config_changed(void) {
+    release_all();
+
+    if (player.active) {
+        macro_finish();
+    }
+    q_head = 0;
+    q_tail = 0;
+
+    /* Re-seeded, not preserved: default_mode is part of what changed, and the
+     * new config's layer 1 may mean something entirely different. Nothing is
+     * held at this point, so this is the one place assigning to `mode` outside
+     * actions_set_mode() is honest. */
+    mode = config_active()->default_mode < MODE_COUNT ? config_active()->default_mode
+                                                      : MODE_HID;
+}
+
 /* --- Task ----------------------------------------------------------------- */
 
 void actions_init(void) {
@@ -374,6 +428,7 @@ void actions_init(void) {
     mode = cfg->default_mode < MODE_COUNT ? cfg->default_mode : MODE_HID;
     for (uint i = 0; i < HELD_SLOTS; i++) {
         held[i] = (action_t){ .type = ACTION_NONE };
+        held_ch[i] = cfg->midi_channel;
     }
 
     /* Centered, the conventional resting point for an absolute CC the firmware
