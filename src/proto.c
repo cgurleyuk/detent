@@ -33,7 +33,6 @@ static uint16_t stage_cursor; /* bytes accepted so far, write direction */
 
 static uint8_t state; /* enum proto_state */
 static uint8_t last_status;
-static bool was_mounted;
 
 /*
  * The response in flight. Held rather than rebuilt because the IN endpoint can
@@ -416,24 +415,26 @@ void proto_init(void) {
     abort_transfer();
     last_status = PROTO_OK;
     rsp_pending = false;
-    was_mounted = false;
     pico_get_unique_board_id(&board_id);
 }
 
 void proto_task(void) {
     /*
-     * A mount transition means the conversation restarted -- a replug, or a host
-     * that re-enumerated the device. Reset rather than resume: nothing was
-     * applied, so there is nothing to lose, and a stale WRITING state would
-     * reject the new host's first WRITE_BEGIN for a reason it cannot see.
+     * There is deliberately no "the host went away, reset the transfer" check
+     * here, and the transfer state is never touched except in response to a
+     * request. An earlier version reset on a mount transition, which cost a day:
+     * it asked rawhid_mounted(), that was tud_hid_n_ready(), and that goes false
+     * while a report is in flight -- so every response looked like a
+     * disconnection and raced the next request for the transfer state. Reads
+     * failed with ERR_SEQUENCE somewhere around the second chunk, differently
+     * each run.
+     *
+     * The check was never needed. A replug costs nothing, because nothing is
+     * applied before APPLY, and HELLO resets unconditionally and is the first
+     * thing any host sends. A host that skips it and resumes mid-transfer gets
+     * ERR_SEQUENCE, which is exactly right. Keeping state purely request-driven
+     * is worth more than guessing at who is on the other end.
      */
-    bool mounted = rawhid_mounted();
-    if (mounted != was_mounted) {
-        was_mounted = mounted;
-        abort_transfer();
-        rsp_pending = false;
-    }
-
     if (rsp_pending) {
         rsp_pending = !rawhid_send(&rsp);
         return;

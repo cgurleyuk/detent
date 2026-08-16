@@ -18,9 +18,13 @@
 
 void rawhid_init(void);
 
-/* Whether the host has configured the interface. A transition of this is how
- * proto.c notices it is talking to a different host than it was. */
-bool rawhid_mounted(void);
+/*
+ * Deliberately no rawhid_mounted(). The obvious spelling of it,
+ * tud_hid_n_ready(), is not a mount check at all -- it also goes false while a
+ * report is in flight -- and proto.c used it to decide the host had gone away,
+ * which raced every response against the next request. Nothing needs the
+ * question: the protocol resets on HELLO, not on a guess about who is there.
+ */
 
 /* Pop one received frame into `frame` (PROTO_FRAME_SIZE bytes). False when
  * none is waiting. */

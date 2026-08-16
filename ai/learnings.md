@@ -193,15 +193,26 @@ in the same 2.3.0 tree, and by dumping the built image's descriptors with
   `tud_hid_descriptor_report_cb` returns for *that instance*; a mismatch is a
   truncated or over-read report descriptor and a device that enumerates as
   garbage.
-- **`tud_hid_n_ready()` is not a mount check, and mistaking it for one is a real
-  bug.** It is `tud_ready() && ep_in != 0 && !usbd_edpt_busy(rhport, ep_in)`, so
+- **`tud_hid_n_ready()` is not a mount check, and mistaking it for one cost a
+  day.** It is `tud_ready() && ep_in != 0 && !usbd_edpt_busy(rhport, ep_in)`, so
   it reads false for as long as a report is in flight. `rawhid_mounted()` used
-  it, which made *every* response look like the host had disconnected —
-  `proto_task()`'s "different host, start over" edge then wiped the transfer, so
-  the first `READ_CHUNK` after a `READ_BEGIN` always answered `ERR_SEQUENCE`.
-  Found on hardware by `detent_proto.py selftest`, not by the build. There is no
-  `tud_hid_n_mounted()` in 2.3.0; `tud_mounted()` is the right question, and the
-  endpoint-busy term belongs only in the send path.
+  it, so *every* response briefly looked like a disconnection, and `proto_task()`
+  reset the transfer on that edge. Reads died with `ERR_SEQUENCE` after a chunk
+  or two, in a different place each run — the busy window is short, so whether
+  the loop observed it was a race. There is no `tud_hid_n_mounted()` in 2.3.0.
+  The fix that stuck was not a better mount check but **deleting the question**:
+  the transfer state is now only ever touched in response to a request, and
+  `HELLO` is the one reset. Endpoint-busy belongs in the send path and nowhere
+  else.
+- **Debugging it: the reply echoes `cmd` and `seq`,** which is what ruled out
+  frame corruption in about a minute and pointed at device state instead. Worth
+  keeping in any request/response protocol — without the echo this looks
+  identical to a transport bug.
+- **Build *both* presets before flashing.** The bug above survived a "fix"
+  because `cmake --build --preset dev` leaves `build/release/detent_fw.uf2`
+  stale, and the stale one got flashed — so the fix appeared not to work and the
+  hunt restarted on a false premise. `./scripts/check.sh` builds both; use it,
+  and check the artifact timestamp before copying a UF2.
 - **Endpoint budget is not close to a constraint.** The RP2040 allocator rounds
   each endpoint to 64 bytes and doubles bulk, against `USB_DPRAM_MAX - 0x180` =
   3712 bytes. Six endpoints came to 640; the two new 64-byte interrupt endpoints
