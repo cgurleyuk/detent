@@ -1,5 +1,8 @@
 # tasks
 
+Firmware paths here are relative to `firmware/`, where the tree moved to make
+room for the desktop app.
+
 ## Done
 
 - CMake + pico-sdk 2.3.0 build, fetched by CMake (no `PICO_SDK_PATH`, no submodules)

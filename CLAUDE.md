@@ -24,15 +24,26 @@ config protocol on a second HID interface, whose client is
 
 ```sh
 ./scripts/check.sh                          # both presets + size report
-cmake --preset dev && cmake --build --preset dev
+cd firmware && cmake --preset dev && cmake --build --preset dev
 ```
 
-First configure downloads ~330 MB into `.deps/` and builds picotool; it also
-re-configures itself once (picotool's `picotoolForceReconfigure`, by design).
-Artifact: `build/dev/detent_fw.uf2`.
+The firmware tree lives under `firmware/` so the desktop app can sit beside it,
+which means `CMakePresets.json` is there too and a bare `cmake --preset` must be
+run from `firmware/`. `scripts/check.sh` stays at the root and cd's in itself,
+because it drives more than one tree.
+
+First configure downloads ~330 MB into `firmware/.deps/` and builds picotool; it
+also re-configures itself once (picotool's `picotoolForceReconfigure`, by
+design). Artifact: `firmware/build/dev/detent_fw.uf2`.
 
 There is no `PICO_SDK_PATH` here and there are no submodules — `CMakeLists.txt`
 fetches pico-sdk 2.3.0 via `pico_sdk_import.cmake`.
+
+Moving the firmware tree invalidates the generated CMake trees inside
+`.deps/` — their `CMakeCache.txt` records absolute paths, and configure fails
+with "is different than the directory where CMakeCache.txt was created". Delete
+`.deps/*-build` and `.deps/*-subbuild` and reconfigure; the `-src` clones and the
+installed `picotool/` survive a move, so the ~330 MB fetch is not repeated.
 
 ## Run
 
@@ -61,6 +72,10 @@ property to preserve: if `print_action()` gains a label or drops a `0x`, the
 dump stops being re-typable.
 
 ## Architecture
+
+Paths in this section are relative to `firmware/`, so `src/main.c` on disk is
+`firmware/src/main.c`. Everything outside this section is relative to the repo
+root as usual.
 
 Single core, single `for(;;)` loop in `src/main.c` with two rate gates, no
 interrupts and no timers:

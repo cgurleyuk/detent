@@ -1,5 +1,10 @@
 # plan
 
+Firmware paths here are relative to `firmware/` — this document was written
+before the tree moved there to make room for the desktop app, and the paths were
+left as they read at the time rather than rewritten through a record of past
+decisions.
+
 ## The device
 
 `detent` is a custom macro keypad / MIDI input device: 4x4 mechanical keys and two

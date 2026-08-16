@@ -10,7 +10,7 @@ consumer usage, macro, MIDI note, MIDI CC, or mode switch) in two binding
 layers, plus 16 macro slots. That config lives in flash, in four profile slots,
 and can be edited and saved from the console *or* from the host over the
 protocol — the same struct is the flash image and the wire payload.
-`src/config.c` holds the compiled defaults a blank device falls back to.
+`firmware/src/config.c` holds the compiled defaults a blank device falls back to.
 
 Out of the box, in mode 0 (HID): keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a
 macro that types "detent", encoder 0 is a volume knob, encoder 1 skips tracks,
@@ -34,56 +34,69 @@ diodes with the **cathode toward the row lines**, so columns are driven and rows
 are sensed. Encoders are EC11-style, four quadrature counts per detent, with
 active-low push switches.
 
-All of this lives in two files: `boards/detent.h` (flash and platform, consumed by
-the SDK) and `src/board_pins.h` (pins and scan timing).
+All of this lives in two files: `firmware/boards/detent.h` (flash and platform,
+consumed by the SDK) and `firmware/src/board_pins.h` (pins and scan timing).
 
 ## Layout
 
+The firmware lives under `firmware/`, so that the desktop configurator can sit
+beside it in the same repo without the two trees colliding. `scripts/` stays at
+the root because it drives both.
+
 ```
-CMakeLists.txt          SDK import, board selection, firmware target, USB seam
-CMakePresets.json       dev / release, building into build/<preset>/
-pico_sdk_import.cmake   verbatim from pico-sdk 2.3.0
-boards/detent.h         board header: 4 MB flash, W25Q boot2, no LED, no UART
-src/board_pins.h        pin map and timing constants
-src/main.c              init and the rate-gated poll loop
-src/matrix.{c,h}        column-drive matrix scan with per-key debounce
-src/encoder.{c,h}       quadrature decode and switch debounce
-src/events.{c,h}        event ring between the scanners and the console
-src/console.{c,h}       USB CDC output, line commands, and the config editors
-src/config.h            the config struct: wire/flash layout, with layout asserts
-src/config.c            the compiled defaults, and where the active config comes from
-src/storage.{c,h}       flash profile slots: on-flash format, CRC, erase/program
-src/actions.{c,h}       config -> intent: input edges, modes, the macro player
-src/hid.{c,h}           HID transport: composed report, consumer queue, sending
-src/midi.{c,h}          USB-MIDI transport: message queue, sounding-note tracking
-src/rawhid.{c,h}        protocol transport: 64-byte frames in and out
-src/proto.h             the config protocol: wire format, verbs, statuses
-src/proto.c             what a frame means: the state machine and the verbs
-src/usb_descriptors.c   composite descriptors: CDC + HID + reset + MIDI + config
-src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
+firmware/
+  CMakeLists.txt        SDK import, board selection, firmware target, USB seam
+  CMakePresets.json     dev / release, building into build/<preset>/
+  pico_sdk_import.cmake verbatim from pico-sdk 2.3.0
+  .deps/                fetched SDK and picotool, gitignored (~700 MB built)
+  boards/detent.h       board header: 4 MB flash, W25Q boot2, no LED, no UART
+  src/board_pins.h      pin map and timing constants
+  src/main.c            init and the rate-gated poll loop
+  src/matrix.{c,h}      column-drive matrix scan with per-key debounce
+  src/encoder.{c,h}     quadrature decode and switch debounce
+  src/events.{c,h}      event ring between the scanners and the console
+  src/console.{c,h}     USB CDC output, line commands, and the config editors
+  src/config.h          the config struct: wire/flash layout, with layout asserts
+  src/config.c          the compiled defaults, and where the active config comes from
+  src/storage.{c,h}     flash profile slots: on-flash format, CRC, erase/program
+  src/actions.{c,h}     config -> intent: input edges, modes, the macro player
+  src/hid.{c,h}         HID transport: composed report, consumer queue, sending
+  src/midi.{c,h}        USB-MIDI transport: message queue, sounding-note tracking
+  src/rawhid.{c,h}      protocol transport: 64-byte frames in and out
+  src/proto.h           the config protocol: wire format, verbs, statuses
+  src/proto.c           what a frame means: the state machine and the verbs
+  src/usb_descriptors.c composite descriptors: CDC + HID + reset + MIDI + config
+  src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
 scripts/check.sh        configure + build both presets
 scripts/detent_proto.py host side of the config protocol, and its test harness
 ai/                     project knowledge (plan, tasks, learnings)
 ```
 
+Two more trees arrive with the desktop app, each in the commit that fills it:
+`protocol/`, holding wire constants generated from the firmware headers so no
+client hand-copies them, and `app/`, the configurator itself.
+
 ## Building
 
 Needs `arm-none-eabi-gcc`, `cmake` >= 3.25, `ninja`, and network access on the
 first configure. No `PICO_SDK_PATH` and no submodules: CMake fetches pico-sdk
-2.3.0 into `.deps/` itself.
+2.3.0 into `firmware/.deps/` itself.
 
 ```sh
 ./scripts/check.sh          # both presets, plus a size report
-# or just:
+# or, from firmware/:
 cmake --preset dev && cmake --build --preset dev
 ```
+
+The presets live in `firmware/`, so a bare `cmake --preset` has to be run from
+there; `scripts/check.sh` handles that itself and can be run from anywhere.
 
 The first configure downloads roughly 330 MB (the SDK plus all its submodules)
 and builds picotool from source. Expect several minutes, and one automatic
 re-configure part way through — that is picotool's `picotoolForceReconfigure`
 target working as designed.
 
-Output: `build/dev/detent_fw.uf2`.
+Output: `firmware/build/dev/detent_fw.uf2`.
 
 ## Flashing
 
@@ -91,7 +104,7 @@ Hold BOOTSEL while plugging in (or send `b` on the console), then copy the UF2 t
 the `RPI-RP2` drive that appears. From WSL that drive is a Windows volume, so:
 
 ```sh
-cp build/dev/detent_fw.uf2 /mnt/d/     # whichever letter RPI-RP2 gets
+cp firmware/build/dev/detent_fw.uf2 /mnt/d/   # whichever letter RPI-RP2 gets
 ```
 
 `picotool load` would be nicer, but the picotool the SDK builds for us is

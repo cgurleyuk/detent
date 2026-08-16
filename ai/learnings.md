@@ -3,6 +3,9 @@
 Facts that cost time to establish. Verified against pico-sdk 2.3.0 (`98a542c1`)
 by reading its CMake and headers, unless marked otherwise.
 
+Firmware paths here are relative to `firmware/`, where the tree moved to make
+room for the desktop app.
+
 ## Build system
 
 - **`PICO_SDK_FETCH_FROM_GIT_TAG` must be set explicitly.** `pico_sdk_import.cmake`
