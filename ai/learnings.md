@@ -193,6 +193,15 @@ in the same 2.3.0 tree, and by dumping the built image's descriptors with
   `tud_hid_descriptor_report_cb` returns for *that instance*; a mismatch is a
   truncated or over-read report descriptor and a device that enumerates as
   garbage.
+- **`tud_hid_n_ready()` is not a mount check, and mistaking it for one is a real
+  bug.** It is `tud_ready() && ep_in != 0 && !usbd_edpt_busy(rhport, ep_in)`, so
+  it reads false for as long as a report is in flight. `rawhid_mounted()` used
+  it, which made *every* response look like the host had disconnected —
+  `proto_task()`'s "different host, start over" edge then wiped the transfer, so
+  the first `READ_CHUNK` after a `READ_BEGIN` always answered `ERR_SEQUENCE`.
+  Found on hardware by `detent_proto.py selftest`, not by the build. There is no
+  `tud_hid_n_mounted()` in 2.3.0; `tud_mounted()` is the right question, and the
+  endpoint-busy term belongs only in the send path.
 - **Endpoint budget is not close to a constraint.** The RP2040 allocator rounds
   each endpoint to 64 bytes and doubles bulk, against `USB_DPRAM_MAX - 0x180` =
   3712 bytes. Six endpoints came to 640; the two new 64-byte interrupt endpoints

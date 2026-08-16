@@ -97,10 +97,19 @@ bool rawhid_recv(void *frame) {
 }
 
 bool rawhid_mounted(void) {
-    /* Cheap and racy by design, like midi_mounted(): the authoritative check is
-     * the one inside rawhid_send() with interrupts masked. This one only drives
-     * the "am I talking to a different host now" edge in proto.c. */
-    return tud_hid_n_ready(USBD_HID_ITF_RAWHID);
+    /*
+     * tud_mounted(), NOT tud_hid_n_ready(). They read as synonyms and are not:
+     * tud_hid_n_ready() is `tud_ready() && ep_in != 0 && !usbd_edpt_busy(ep_in)`,
+     * so it goes false for as long as a report is in flight. Using it here made
+     * every single response look like the host had gone away, and proto.c's
+     * "different host, start over" edge then wiped the transfer -- so the first
+     * READ_CHUNK after a READ_BEGIN always failed with ERR_SEQUENCE.
+     *
+     * The endpoint-busy term belongs in rawhid_send(), which is the one place
+     * that must not write to a busy endpoint. It has no business in a question
+     * about whether a host is there.
+     */
+    return tud_mounted();
 }
 
 uint32_t rawhid_received(void) {

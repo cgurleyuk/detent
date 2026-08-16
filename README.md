@@ -193,12 +193,20 @@ interrupt endpoint each way — that reads and writes the same config struct the
 console edits. It needs no driver on any OS, and no administrator on Windows.
 
 `scripts/detent_proto.py` is the host side of that protocol and its test
-harness. It needs `pip install hidapi`, and on Linux it needs hidraw access:
+harness. It needs `pip install hidapi`, and on Linux it needs device permission:
 
 ```
 # /etc/udev/rules.d/99-detent.rules
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000a", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb",    ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000a", MODE="0660", TAG+="uaccess"
 ```
+
+Both lines, because the two hidapi backends open different things: hidraw opens
+`/dev/hidrawN`, libusb opens the USB device node directly. `detent_proto.py
+list` shows which you have — a `/dev/hidrawN` path against a `1-1:1.6` one. A
+udev rule only fires when a device appears, so replug or `sudo udevadm trigger`
+after writing it. Under WSL2, `TAG+="uaccess"` needs systemd-logind and may do
+nothing; use `MODE="0666"` there.
 
 ```sh
 ./scripts/detent_proto.py list                  # what it sees, and why it picks one

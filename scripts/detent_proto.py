@@ -9,12 +9,24 @@ contract.
 
     pip install hidapi
 
-Linux (including WSL2 with the board attached via usbipd-win) needs hidraw
-access. Either run as root, or install this udev rule and replug:
+Linux (including WSL2 with the board attached via usbipd-win) needs device
+permission. Install this udev rule and replug, or run as root:
 
     # /etc/udev/rules.d/99-detent.rules
     SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000a", \
         MODE="0660", TAG+="uaccess"
+    SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000a", \
+        MODE="0660", TAG+="uaccess"
+
+Both subsystems on purpose: a hidraw-backed hidapi opens /dev/hidrawN, while a
+libusb-backed one opens the USB device node and never touches hidraw at all.
+Which backend a given `pip install hidapi` gave you is not visible until
+something fails to open -- the tell is the path in `list`, `/dev/hidrawN` for
+hidraw against `1-1:1.6` for libusb. Under WSL, `TAG+="uaccess"` may do nothing
+(it wants systemd-logind seat management); use MODE="0666" there.
+
+A rule only fires when a device appears, so after writing it either replug or
+run `sudo udevadm control --reload && sudo udevadm trigger`.
 
 Windows needs neither, and no administrator: the config interface is a plain
 vendor-usage HID device. Run the same script with `py detent_proto.py ...`.
@@ -48,6 +60,36 @@ def require_hid():
     if hid is None:
         raise SystemExit("no hidapi -- pip install hidapi")
     return hid
+
+
+class HidDev:
+    """One open HID device, over either of the two `hid` modules on PyPI.
+
+    Both `hidapi` (cython: hid.device() then open_path) and `hid` (trezor:
+    hid.Device(path=...)) install a module named `hid`, and they disagree on
+    how a device is opened and on what a zero read timeout means -- cython's
+    read() with timeout 0 calls the *blocking* hid_read and never returns on a
+    silent device. Hence: every read here passes an explicit positive timeout,
+    and nothing outside this class cares which package is installed.
+    """
+
+    def __init__(self, path):
+        mod = require_hid()
+        if hasattr(mod, "Device"):
+            self._dev = mod.Device(path=path)
+        else:
+            self._dev = mod.device()
+            self._dev.open_path(path)
+
+    def write(self, data):
+        return self._dev.write(data)
+
+    def read(self, size, timeout_ms):
+        got = self._dev.read(size, max(1, int(timeout_ms)))
+        return bytes(got) if got else b""
+
+    def close(self):
+        self._dev.close()
 
 # --- Mirrored from the firmware ------------------------------------------
 #
@@ -157,7 +199,7 @@ class Detent:
 
     def _drain(self):
         """Discard anything left over from a previous, abandoned exchange."""
-        while self.dev.read(FRAME_SIZE, 0):
+        while self.dev.read(FRAME_SIZE, 1):
             pass
 
     def request(self, verb, arg=0, data=b"", flags=0, raw_cmd=None, expect=OK):
@@ -466,7 +508,7 @@ def open_device(args):
         if args.path and path != args.path.encode():
             continue
         try:
-            dev = require_hid().Device(path=path)
+            dev = HidDev(path)
         except Exception as exc:
             # On Windows the keyboard interface refuses to open for a
             # non-elevated process. That is "not this one", not a failure.
