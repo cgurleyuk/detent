@@ -139,6 +139,15 @@ Step 5 (config persistence):
 
 Step 6 (config protocol):
 
+Verified on hardware 2026-08-16, over WSL2/usbipd, with `detent_proto.py`:
+enumeration (7 interfaces, keyboard endpoint still 16 bytes, reset still at 3,
+MIDI pair intact); handshake and board ID; a 41-chunk read whose CRC matches the
+host's `binascii.crc32` byte for byte; `selftest` 24/24, every refusal landing on
+the right status and the right offset; write + apply + read back byte-identical,
+with exactly one byte moved; a macro slot rewritten over the wire; four frames
+pipelined with no reply in between, all four answered, zero dropped. What is
+left below needs a flash write, a held key, or a human watching what gets typed.
+
 - Enumeration before any frame: `lsusb -d 2e8a:000a -v` shows **7** interfaces,
   a second HID at 6 carrying an interrupt IN *and* OUT endpoint, and the keyboard
   at 2 still reporting `wMaxPacketSize 16` — that last one is the test that
