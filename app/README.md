@@ -19,9 +19,15 @@ administrator-free configurator possible at all.
 
 ```sh
 npm install
+npm run dev       # http://localhost:5173
 npm test          # the whole suite, no hardware needed
-npm run typecheck
+npm run typecheck # includes the .svelte files, via svelte-check
+npm run build     # a static bundle in dist/
 ```
+
+No board to hand? The app has a **simulated board** built in — the same one the
+tests run against, refusals included. Click "Try a simulated board". Everything
+except actually typing a character works.
 
 `scripts/check.sh` at the repo root runs both of those too, and skips them
 cleanly if `node_modules` is missing — the firmware must stay buildable on a
@@ -32,11 +38,66 @@ one, so opening a built page straight off disk gives `navigator.hid === undefine
 On Linux, Chrome opens `/dev/hidrawN` like anything else, so it needs the same
 udev rule `scripts/detent_proto.py` documents in its docstring.
 
+## Svelte 5 in five minutes
+
+**Read this before searching the web.** Svelte 5 replaced its reactivity system
+with "runes", and most Svelte material online is written for Svelte 4, where the
+syntax was different and no longer works. An answer that looks reasonable may
+simply be for the old version. This section covers everything this app uses, so
+the reference is here rather than in a search result.
+
+The mental model: **a variable declared with `$state` updates the screen when you
+assign to it.** That is the whole idea. No setter to call, no dependency array.
+
+```svelte
+<script lang="ts">
+  let count = $state(0);              // reactive: assigning re-renders
+  let doubled = $derived(count * 2);  // recomputed when count changes
+
+  // $derived.by is the same thing when it needs more than one expression.
+  let parity = $derived.by(() => (count % 2 === 0 ? "even" : "odd"));
+</script>
+
+<button onclick={() => count++}>{count} is {parity}, doubled is {doubled}</button>
+```
+
+The five runes this codebase uses, and nothing else:
+
+| Rune | What it is for | Svelte 4 equivalent, for when you find old answers |
+|---|---|---|
+| `$state(v)` | A value the UI follows | a plain `let` |
+| `$state.raw(v)` | Same, but only reassignment counts — see below | — |
+| `$derived(expr)` | A value computed from other state | `$: doubled = count * 2` |
+| `$derived.by(fn)` | `$derived` with a function body | `$:` block |
+| `$props()` | A component's inputs | `export let foo` |
+
+Two more things that changed, and that old examples get wrong:
+
+- **Events are plain attributes.** `onclick={handler}`, not `on:click={handler}`.
+- **Mounting uses `mount()`.** `new App({ target })` was Svelte 4 and is gone.
+  See `src/main.ts`.
+
+**Why `$state.raw` for the config.** Plain `$state` deep-proxies an object so
+that mutating a property triggers an update. That is the wrong model for a
+2264-byte payload held as raw bytes: patching a byte in place would not notify
+anything, and proxying every byte would be waste. So the two config buffers are
+`$state.raw`, and every edit copies, patches the copy and reassigns — the
+reassignment is what the UI reacts to. See `editCell` in `src/state.svelte.ts`.
+A 2264-byte copy costs microseconds, and in exchange `deviceCopy` can never be
+quietly mutated into agreeing with `working`, which is the bug that would break
+drift detection.
+
+**Runes outside a component** need a `.svelte.ts` (or `.svelte.js`) file
+extension — that is what tells the compiler to process it. Hence
+`state.svelte.ts`.
+
 ## Layout
 
 ```
 src/proto/      the wire: frames, CRC, transport, client, and a mock device
 src/config/     the payload: cell access, the bind grammar, validation
+src/ui/         components
+src/state.svelte.ts   the session: connection, working copy, dirty tracking
 ```
 
 **`proto/transport.ts` is the seam.** Frames in, frames out, and nothing above it

@@ -26,5 +26,5 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts", "../protocol/constants.json"]
+  "include": ["src/**/*.ts", "src/**/*.svelte", "../protocol/constants.json", "vite.config.ts"]
 }

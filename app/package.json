@@ -5,13 +5,23 @@
   "description": "Desktop configurator for the detent macro keypad, over WebHID",
   "type": "module",
   "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "test": "vitest run",
     "watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json --threshold error"
   },
-  "//": "Versions are pinned exactly, with no ^. Svelte 5's runes are new enough that most material online is for Svelte 4, so a minor bump arriving silently is worse here than the usual: it moves an API being learned from the repo's own notes. Same reasoning applied to everything else for consistency.",
+  "//": [
+    "Versions are pinned exactly, with no ^. Svelte 5's runes are new enough that most material online is written for Svelte 4, so a minor bump arriving silently is worse here than usual: it would move an API being learned from this repo's own notes.",
+    "typescript is held at 6 deliberately. svelte-check 4.7.6 declares a peer range of ^5 || ^6, so TypeScript 7 makes it uninstallable -- and without svelte-check nothing type-checks the .svelte files at all. Being on the newest compiler is worth less than that. Revisit when svelte-check supports 7."
+  ],
   "devDependencies": {
-    "typescript": "7.0.2",
+    "@sveltejs/vite-plugin-svelte": "7.3.0",
+    "svelte": "5.56.9",
+    "svelte-check": "4.7.6",
+    "typescript": "6.0.3",
+    "vite": "8.2.1",
     "vitest": "4.1.10"
   }
 }
