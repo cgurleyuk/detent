@@ -17,8 +17,13 @@ macro that types "detent", encoder 0 is a volume knob, encoder 1 skips tracks,
 and encoder 0's shaft switch mutes. In mode 1 (MIDI): the keys play a chromatic
 run from C3, the encoders drive CC 16 and CC 17, and encoder 0's switch is a
 sustain pedal. Encoder 1's switch flips between the two, as does `m` on the
-console. The desktop app comes with the next roadmap step; until then
-`scripts/detent_proto.py` is the host side of the protocol.
+console.
+
+There are two host-side clients for the config protocol: `app/`, a browser-based
+configurator over WebHID, and `scripts/detent_proto.py`, the protocol's
+reference implementation and permanent test harness. Neither hand-copies the
+firmware's constants — both read `protocol/constants.json`, which is generated
+from the headers themselves.
 
 ## Hardware
 
@@ -72,13 +77,17 @@ protocol/
   gen_constants.c       prints the wire constants from the headers, as JSON
   constants.json        the generated result, committed, checked for drift
   README.md             why the constants are generated and not copied
-scripts/check.sh        build both presets, then check constants.json
+app/
+  src/proto/            the wire: frames, CRC, transport seam, client, mock device
+  src/config/           the payload: cell access, bind grammar, validation, backup
+  src/ui/               Svelte components
+  src/state.svelte.ts   the session: connection, working copy, dirty tracking
+  README.md             how to run it, and Svelte 5 in five minutes
+scripts/check.sh        build both presets, check constants.json, test the app
 scripts/gen_constants.sh  regenerate (or verify) constants.json
 scripts/detent_proto.py host side of the config protocol, and its test harness
 ai/                     project knowledge (plan, tasks, learnings)
 ```
-
-`app/`, the desktop configurator, arrives in the commit that fills it.
 
 ## Building
 
@@ -250,3 +259,44 @@ CRC over the whole payload, then a semantic pass that refuses an out-of-range
 keycode, an unknown action type, or a non-zero reserved byte, naming the exact
 offset it objected to. Nothing changes the running config until `apply`, and
 like the console, `apply` and every flash verb refuse while a key is held.
+
+## The configurator
+
+`app/` is a static web app that talks to the board over **WebHID**, so it needs
+no installer, no code signing and no notarization on any of Windows, macOS or
+Linux. The cost is that it runs in Chromium browsers only — Chrome, Edge, Brave.
+Firefox and Safari do not implement WebHID.
+
+```sh
+cd app
+npm install
+npm run dev          # http://localhost:5173
+```
+
+WebHID needs a secure context, which `localhost` is and `file://` is not, so a
+built page must be served rather than opened off disk. On Linux, Chrome opens
+`/dev/hidrawN` like anything else and wants the same udev rule as above.
+
+**No board to hand?** Click *Try a simulated board*. `app/src/proto/mock.ts` is
+the device's state machine reimplemented in TypeScript — the shared staging
+buffer, all four transfer states, and every refusal in the order the firmware
+produces it. The whole app is usable and testable against it, and the same mock
+is what the test suite runs the client against.
+
+Edits are local until you ask for them. **Write to board** applies to RAM;
+**Save** persists to a flash slot. That split is the firmware's, not the app's:
+every apply runs `config_changed()`, which drops latched bindings, stops the
+macro player and releases sounding notes, so applying on every keystroke would
+be user-visible. Because the console can edit the config behind the app's back,
+every write is preceded by a single-frame CRC check of the live config, and a
+change made elsewhere is reported rather than silently overwritten.
+
+A backup is the raw 2264 bytes with nothing wrapped around them, which is why
+`detent_proto.py write <file> --apply` reads one with no conversion. There is
+also a *Show as console commands* export: every binding as a `bind` line in
+exactly the syntax the console accepts, useful for diffing two configs.
+
+Two limits, named rather than worked around: slots show metadata only, because
+no verb reads a slot's payload without `LOAD`ing it over the live config; and
+there is no live key highlighting, because the protocol has no device-to-host
+direction yet.

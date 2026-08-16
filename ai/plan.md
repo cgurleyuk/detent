@@ -347,9 +347,78 @@ Costs, measured against step 5: +3528 bytes of flash and +2988 bytes of RAM
 (2264 of it the staging buffer, 336 the HID driver's second set of endpoint
 buffers, the rest the receive ring and the held response frame).
 
+## Step 7 — the desktop configurator
+
+A static web app over **WebHID**, in `app/`. One artifact covers Windows, macOS
+and Linux with no installer, no code signing and no notarization; the cost is
+that it runs in Chromium browsers only. The firmware had already assumed this —
+the config interface exists as a separate vendor-usage HID interface precisely so
+a configurator can open it without being a driver, and `usb_descriptors.c` names
+WebHID as an intended client.
+
+Decisions, and what each one is buying:
+
+- **`protocol/` before the app.** `detent_proto.py` hand-copied the firmware's
+  constants, and a TypeScript client would have made a third copy. The mirror
+  was only *partly* self-checking, and the gap is specific: HELLO reports the
+  protocol version, config version, config size and frame size, and `hello()`
+  compares all four — but nothing on the wire reports a **field offset**. A
+  rearrangement inside `detent_config_t` that preserved `sizeof` would have
+  sailed through the handshake and then read and written the wrong bytes,
+  silently, which is the worst failure this protocol has available. So
+  `gen_constants.c` includes the real headers and prints everything through
+  `sizeof` and `offsetof`, `check.sh` fails on any drift, and `detent_proto.py`
+  was ported onto it *first* — proving the mechanism before a new client
+  depended on it, and deleting the block that was the hazard.
+- **`src/usb_ids.h`.** VID/PID, the interface numbers and the config interface's
+  usage page were locked inside `usb_descriptors.c`, behind TinyUSB includes no
+  host tool can compile. The definitions moved to a fourth host-parsable header;
+  the `static_assert`s that tie them to TinyUSB and the SDK stayed where those
+  headers exist. One was added: the usage page is now pinned against TinyUSB's
+  own `HID_USAGE_PAGE_VENDOR`, because a host filtering on 0xFF00 and a device
+  advertising something else presents as "no device found" with nothing to grep.
+- **`Transport` is an interface, and `mock.ts` implements it.** The mock is the
+  device's state machine in TypeScript — the shared staging buffer, all four
+  `proto_state` values, every refusal in the order `proto.c` produces it. That
+  makes the whole app developable and testable with no hardware, and it makes a
+  native build later a matter of one new implementation rather than a rewrite.
+  It also has a limit worth naming: the mock and the client share `crc32.ts` and
+  `validate.ts`, so nothing in the contract test can catch either diverging from
+  the firmware. Those are covered by published CRC vectors and by fault offsets
+  transcribed from `config.c` by hand.
+- **A local working copy, written on demand.** Not applying on every keystroke,
+  for two reasons that compound: there is no partial-write verb, so one cell
+  costs a full read, write and apply; and every APPLY runs `config_changed()`,
+  which by design drops every latched binding, stops the macro player and
+  releases sounding notes. Thirty of those while someone drags a slider would be
+  audible. Explicit apply also matches the firmware's own atomic commit.
+- **Drift detection is one frame.** The console can edit the config behind the
+  app's back. `READ_BEGIN` already returned a CRC-32 of the live config without
+  sending any of it, so the check was free: compare before every write, and
+  offer to re-read rather than silently discarding someone's `bind`.
+- **The config stays bytes.** Held as the 2264 bytes the device sent and patched
+  in place, never parsed into an object and rebuilt — the same reason
+  `detent_proto.py` gives. A round trip has to be byte-identical, and the surest
+  way to keep it that way is to never rebuild the struct. The backup format is
+  those bytes and nothing else, which is why `detent_proto.py write` reads an
+  app backup with no new code.
+- **Svelte 5**, chosen for a first frontend: assignment triggering an update is
+  the model closest to ordinary Python intuition, and the shipped bundle carries
+  no framework runtime. Its one real cost is documentary — runes are new enough
+  that most Svelte material online is Svelte 4 and does not work — so the
+  version is pinned exactly and `app/README.md` carries a runes cheat-sheet
+  covering every pattern the app uses.
+
+What the firmware still cannot do, and the app therefore does not pretend to:
+there is no device-to-host path (commands 0x80–0xFF are reserved and nothing
+emits them), so live key highlighting is firmware work; and no verb reads a
+slot's payload without `LOAD`ing it over the live config, so slots show metadata
+only. Both are named as limits in the UI rather than worked around.
+
 ## Next milestones
 
-The full staged plan to a configurable board with a desktop app is in
-`roadmap.md`. Remaining: the desktop app, which is UI over a protocol that is
-now proven rather than sketched — and `detent_proto.py` is the reference
-implementation of its client half.
+The full staged plan is in `roadmap.md`, and every step of it has now landed in
+software. What remains is hardware verification of step 7 — the list is in
+`tasks.md` — and then the post-v1 items: a polled input-state verb for live key
+highlighting, a slot-payload read verb, a distinct PID, and firmware update from
+the app.

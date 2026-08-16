@@ -52,6 +52,24 @@ room for the desktop app.
   endpoint size is pinned to a literal 16 so the shared `CFG_TUD_HID_EP_BUFSIZE`
   going to 64 cannot move it. `scripts/detent_proto.py` is the host side and the
   permanent test harness
+- Desktop configurator (roadmap step 7): the repo restructured to `firmware/` +
+  `protocol/` + `app/`, and a static web app over WebHID. Three things landed
+  under it that are worth more than the UI:
+  - **`protocol/`**: `gen_constants.c` includes the real headers and prints
+    every constant, `sizeof` and `offsetof` as JSON, so no client hand-copies
+    them. `check.sh` fails on drift. `detent_proto.py` was ported onto it first,
+    which deleted its "Mirrored from the firmware" block. `src/usb_ids.h` is a
+    fourth host-parsable header, extracted so VID/PID, the interface numbers and
+    the config usage page stop being locked inside `usb_descriptors.c`
+  - **`app/src/proto/mock.ts`**: the device's state machine in TypeScript, every
+    documented refusal in the order `proto.c` produces it. The whole UI is
+    developable and testable with no board, and the contract test runs the TS
+    client against it through the same assertions `selftest` makes
+  - **The app**: connect, read, edit bindings, macros, slots, backup/restore. A
+    local working copy with an explicit write, because every APPLY runs
+    `config_changed()`. `READ_BEGIN`'s CRC is the drift check against console
+    edits. An `ERR_INVALID` offset is inverted back through `cellOffset()` to
+    highlight the exact cell
 
 ## Next (on hardware)
 
@@ -202,8 +220,57 @@ session, or a deliberate interruption:
   still move volume and track, mode 1 still sounds notes in a DAW, and every
   step-5 console command behaves as it did
 
+Step 7 (desktop configurator):
+
+Nothing here has run against hardware yet. Everything below is what the
+simulated device cannot answer — the mock proves the client and the contract
+agree with each other, not that either agrees with the board. `npm test` is
+169 assertions and `selftest` is unchanged and still the wire-contract test.
+
+- **The roadmap's "done when":** open the app in Chrome, connect, change a key's
+  action, Write to board, and type on the board to get the new character. Then
+  Save to a slot, power-cycle, and find it still there
+- The device chooser: the board appears, and picking it opens the *config*
+  interface rather than the keyboard. On Linux this needs the same udev rule
+  `detent_proto.py` documents — Chrome opens hidraw too
+- On Windows, in Chrome or Edge, **without administrator**: it connects, and no
+  driver prompt appears
+- On macOS: it connects. The usage-page filter is what should carry this, since
+  IOKit does not expose interface numbers
+- Round-trip the three front ends: the app's bind-command export, the console's
+  `d`, and `detent_proto.py dump` must agree. The TypeScript and Python clients
+  were already checked against the same 2264-byte file off-hardware and produced
+  identical dumps; this is the same check with the board as the source
+- Save a `.detent` file from the app and write it back with
+  `detent_proto.py write <file> --apply`. Same bytes, no conversion — if that
+  ever needs a converter, the format has gone wrong
+- **The busy path:** hold a key, then Write to board. It must say the board is
+  busy in words, keep the edit, and change nothing. Same for every slot action
+- **The drift path:** with the app open, type `bind 0 r0c0 key 0x1e` at the
+  console, then edit something in the app and write. It must refuse, offer to
+  re-read, and not discard the console's edit unless told twice
+- Unplug the board with the app open: it must report the loss rather than hang,
+  and reconnect cleanly afterwards (HELLO resets the transfer unconditionally)
+- Kill the browser tab mid-write: the board must be untouched, because nothing
+  is applied before APPLY. `detent_proto.py hello` afterwards shows the transfer
+  idle
+- A macro edited in the app fires correctly on the board, including a `wait`
+  step — the one thing the console cannot edit at all
+- Timing: `SAVE`/`USE`/`ERASE`/`NAME` each stall the board ~50 ms with
+  interrupts off. The client allows 1500 ms; confirm that is enough in practice
+  and that nothing in the UI reads as hung during one
+
 ## Later (staged plan in roadmap.md)
 
-7. Desktop configurator app, Windows first (step 7)
-
 - Install picotool with libusb so `picotool load` / `reboot -f -u` work
+- **Live key highlighting.** Needs firmware: a polled `PROTO_CMD_INPUT_STATE`
+  returning the matrix bitmap and encoder deltas, *not* a pushed event, so that
+  "no unsolicited device frames ever" stays true
+- **A verb that reads a slot's payload without `LOAD`ing it.** Today the only
+  way to see what a slot holds is to load it over the live config, so the app
+  shows slot metadata only
+- A distinct PID (pid.codes, VID `0x1209`), so filters and udev rules stop
+  matching every other Pico
+- Publishing the app to GitHub Pages, if handing someone a URL is ever worth the
+  version-skew story it brings
+- Firmware update from the app

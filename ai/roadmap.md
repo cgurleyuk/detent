@@ -123,3 +123,38 @@ active. (Split into a separate repo only if the app ever targets devices that
 are not this one.)
 
 **Done when:** a key's action can be changed from a GUI and saved to the board.
+
+Landed as a **static web app over WebHID**, not a native one. Windows, macOS and
+Linux are covered by one artifact with no installer, no code signing and no
+notarization; the cost is Chromium-only, since neither Firefox nor Safari
+implements WebHID. That trade was made deliberately, and the firmware had
+already assumed it: `usb_descriptors.c` names WebHID as an intended client, and
+the vendor usage page exists precisely so a configurator can open the interface
+without being a driver. `Transport` in the app is an interface, so a native
+build later reuses the UI unchanged.
+
+Two things came before the UI and matter more than it:
+
+- **The repo restructure**, which this step called for "at or before" — done
+  first, as one mechanical `git mv`. Moving the firmware invalidates the
+  generated CMake trees inside `.deps/` (absolute paths in their caches); delete
+  `.deps/*-build` and `*-subbuild` and the ~330 MB clone survives.
+- **`protocol/`**, killing the hand-copied constants. The mirror in
+  `detent_proto.py` was only partly self-checking: HELLO reports four scalars,
+  and nothing on the wire reports a *field offset*, so a rearrangement inside
+  `detent_config_t` that preserved `sizeof` would have passed the handshake and
+  then written 2264 bytes into the wrong places. A host C program now prints all
+  of it from the headers, `check.sh` fails on drift, and the Python client was
+  ported onto it first to prove the mechanism before a second client depended on
+  it.
+
+The other decision worth recording is **not applying on every keystroke**. There
+is no partial-write verb, so one cell costs a full read, write and apply; and
+every APPLY runs `config_changed()`, which by design drops every latched
+binding, stops the macro player and releases sounding notes. So the app holds a
+local working copy and writes on demand, and uses `READ_BEGIN`'s single-frame
+CRC to notice when the console has edited the board underneath it.
+
+Not yet run against hardware — see `tasks.md`. The mock proves the client and
+the contract agree with each other, which is not the same as agreeing with the
+board.

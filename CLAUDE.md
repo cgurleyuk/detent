@@ -9,8 +9,16 @@ consumer usages, macros, MIDI notes and CCs, in two switchable binding layers.
 That config lives in flash, in four profile slots, and is editable and saveable
 two ways: from the CDC console, which also reports input events, dumps the
 config, flips the mode, and can reset the device; and from the host over a
-config protocol on a second HID interface, whose client is
-`scripts/detent_proto.py`.
+config protocol on a second HID interface.
+
+That protocol has two clients, and neither hand-copies the firmware's constants:
+`app/`, a browser-based configurator over WebHID, and `scripts/detent_proto.py`,
+the reference implementation and permanent test harness. Both read
+`protocol/constants.json`, which is generated from the headers.
+
+The tree: `firmware/` (the RP2040 code and its build), `protocol/` (generated
+wire constants), `app/` (the configurator), `scripts/` and `ai/` at the root
+because they serve both.
 
 ## Project knowledge (read these)
 
@@ -19,6 +27,8 @@ config protocol on a second HID interface, whose client is
 - `ai/tasks.md` — what is done and what is next
 - `ai/learnings.md` — SDK and hardware facts that cost time to establish; read
   before touching the build system
+- `protocol/README.md` — why the wire constants are generated
+- `app/README.md` — how to run the app, and Svelte 5 in five minutes
 
 ## Build
 
@@ -175,6 +185,37 @@ What is deliberately *not* generated: the `bind` grammar (`parse_action` /
 `format_action`). That is control flow, not data, and stays reimplemented per
 language, pinned by a `parse(format(cell)) == cell` round-trip over every valid
 cell instead.
+
+## The app (`app/`)
+
+A static Vite + Svelte 5 + TypeScript bundle talking to the board over WebHID.
+`npm run dev`, `npm test`, `npm run typecheck`; `check.sh` runs the last two and
+skips them cleanly when `node_modules` is absent, because the firmware must stay
+buildable with no JavaScript toolchain.
+
+- **`proto/transport.ts` is the seam.** Frames in, frames out; nothing above it
+  knows what a browser is. That is what makes `proto/mock.ts` possible and what
+  keeps a native build a matter of one new implementation.
+- **`proto/mock.ts` is worth as much as the UI.** The device's state machine in
+  TypeScript, every refusal in the order `proto.c` produces it. Its known limit:
+  it shares `crc32.ts` and `validate.ts` with the client, so the contract test
+  cannot catch either diverging from the firmware. Published CRC vectors and
+  hand-transcribed fault offsets cover those; past that it takes hardware.
+- **The config stays bytes.** Held as the 2264 bytes the device sent and patched
+  in place, never rebuilt — same rule as `detent_proto.py`, same reason.
+- **`$state.raw` for the config buffers, not `$state`.** Every edit copies,
+  patches and reassigns; the reassignment is what the UI reacts to. In-place
+  mutation would notify nothing.
+- **Explicit write, never auto-apply.** There is no partial-write verb, and
+  every APPLY runs `config_changed()`. `READ_BEGIN`'s single-frame CRC is the
+  drift check against console edits, and it runs before every write.
+- **`validate.ts` mirrors `config_validate()` exactly**, including the order
+  checks run in, because the offset it reports has to be the offset the device
+  would report. The device stays the authority; an `ERR_INVALID` offset goes
+  back through `cells.locate()` to highlight the cell.
+- Svelte's version is pinned exactly, and `typescript` is held at 6 because
+  `svelte-check` has no TypeScript 7 peer range yet — without `svelte-check`
+  nothing type-checks the `.svelte` files.
 
 ## Conventions
 
