@@ -5,9 +5,12 @@
 Firmware for `detent`: a custom 4x4 macro keypad with two rotary encoders on an
 RP2040. What exists today is a usable macro pad *and* MIDI controller whose
 behavior is a pure function of one serializable config struct — keycodes,
-consumer usages, macros, MIDI notes and CCs, in two switchable binding layers —
-still compile-time initialized. The CDC console reports input events, dumps the
-config, flips the mode, and can reset the device.
+consumer usages, macros, MIDI notes and CCs, in two switchable binding layers.
+That config lives in flash, in four profile slots, and is editable and saveable
+two ways: from the CDC console, which also reports input events, dumps the
+config, flips the mode, and can reset the device; and from the host over a
+config protocol on a second HID interface, whose client is
+`scripts/detent_proto.py`.
 
 ## Project knowledge (read these)
 
@@ -39,8 +42,23 @@ The SDK-built picotool has `PICOTOOL_NO_LIBUSB=1` and cannot talk to devices.
 Console: `tio /dev/ttyACM0`, or PuTTY on Windows (it asserts DTR by default).
 Not `cat` — the firmware gates output on DTR, which `cat` does not raise. Note
 the board does not reach WSL2 without usbipd-win, and never open the port at 1200
-baud unless you want BOOTSEL. Commands: `?` help, `s` state, `d` dump config,
-`m` cycle mode, `r` reset, `b` BOOTSEL.
+baud unless you want BOOTSEL.
+
+Commands are line-based (Enter-terminated) and the console echoes what you type:
+`?` help, `s` state, `d` dump config, `m` cycle mode, `r` reset, `b` BOOTSEL;
+`slots`, `save [n]`, `load <n>`, `use <n>`, `name <n> <text>`, `erase <n>`,
+`defaults`; `set mode|ch|vel|ccrel <v>` and `bind <mode> <input> <spec>`. Edits
+are live immediately and lost on power-cycle until `save`.
+
+Host protocol: `./scripts/detent_proto.py hello|dump|bind|save|selftest` (needs
+`pip install hidapi`, and a udev rule on Linux — both in the script's docstring).
+`selftest` is the test for the wire contract and should stay passing; its
+`--destructive` half does the round trip and rewrites slot 0.
+
+`bind` numbers are decimal or explicit `0x` — never octal, never bare hex. `d`
+prints specs in exactly the form `bind` parses, and that round-trip is a
+property to preserve: if `print_action()` gains a label or drops a `0x`, the
+dump stops being re-typable.
 
 ## Architecture
 
@@ -56,6 +74,8 @@ interrupts and no timers:
   accepted, paced by the IN endpoint, never prints
 - `midi_task()` every iteration — one queued message out, host-sent MIDI drained
   and discarded, never prints
+- `proto_task()` every iteration — at most one host config request answered,
+  never prints
 - `console_task()` every iteration
 
 Scanners never print. They push into a 64-entry ring (`src/events.c`) that
@@ -71,19 +91,49 @@ platform — consumed by the SDK before `project()`) and `src/board_pins.h` (pin
 timing). USB identity lives in `src/usb_descriptors.c` (descriptors) and
 `src/detent_tusb_config.h` (TinyUSB config).
 
-Behavior lives in `src/config.c` — one table per binding layer, and the only
-file to edit to change what a key does. `src/config.h` defines the struct and is
-also the flash format (step 5) and the protocol payload (step 6): keep it free
-of SDK includes, POD, naturally aligned, and under 4096 bytes, and let the
-`static_assert`s at the bottom catch anything that moves. Layout changes are
-free until step 5 lands and cost a migration after it.
+Behavior lives in `src/config.c` — the compiled default table (one per binding
+layer, and the only place to edit to change what a key does *by default*), plus
+the policy around the RAM copy: where it comes from at boot and what happens
+when something rewrites it. `src/config.h` defines the struct and is also the
+flash payload and the protocol payload: keep it free of SDK includes, POD,
+naturally aligned, and under 4096 bytes, and let the `static_assert`s at the
+bottom catch anything that moves. **Layout changes now cost a migration** — a
+bump invalidates every saved slot, and `scripts/detent_proto.py` mirrors the
+same constants and offsets, so it has to move in the same commit.
+`config_validate()` is the semantic layer under all of this: it *rejects* rather
+than clamps, because byte-identical write-then-read is what the desktop app will
+be built on.
 
-`src/hid.c` and `src/midi.c` are transport only — no policy, and the only two
-files that call TinyUSB, always with interrupts masked. Policy lives in
-`src/actions.c`: it owns the active mode, latches each action at press time so
-the release edge cannot disagree with the press, and runs the macro player.
-Mode changes go through `actions_set_mode()` and nowhere else — a switch has to
-release what the outgoing layer was holding, keys and sounding notes alike.
+`src/storage.c` is the only file that touches flash, and it is bytes only: no
+policy, no printing, no idea what a config means. `src/storage.h` is a second
+wire format and follows `config.h`'s rules for the same reason. Four slots plus
+a directory sector live in the top 32 KB; one sector per slot, so a save is one
+erase plus one program through `flash_safe_execute()`.
+
+`src/hid.c`, `src/midi.c` and `src/rawhid.c` are transport only — no policy, and
+the only three files that call TinyUSB, always with interrupts masked. Policy
+lives in `src/actions.c`: it owns the active mode, latches each action at press
+time (with the MIDI channel it used) so the release edge cannot disagree with
+the press, and runs the macro player. Mode changes go through
+`actions_set_mode()` and nowhere else — a switch has to release what the
+outgoing layer was holding: keys, sounding notes, and the owed 0 of any held CC.
+
+`src/proto.c` is the protocol's policy, the way `config.c` is storage's. It is a
+second front end onto the same seam the console edits through, not a second path
+into the config. `src/proto.h` is a third wire format after `config.h` and
+`storage.h`, under the same rules. Two invariants worth keeping: nothing is
+applied before the `APPLY` verb, so every way a transfer can end badly costs
+nothing; and `rawhid_rx_frame()` runs in `tud_task()` context, so it copies and
+returns — printing there deadlocks against the stdio mutex.
+
+Anything that writes the active config does it through `config_mutable()` and
+must then call `config_changed()`, which re-stamps the header and calls
+`actions_config_changed()`. That is not optional: the macro player holds a
+pointer *into* the live config across main-loop iterations, so a reload has to
+stop it, and every latched binding and sounding note has to be released. That
+makes a reload survivable, not free — so every verb that moves the config
+(`apply`, `load`, `defaults`, and the flash verbs) refuses while anything is
+held, via `actions_input_idle()`.
 
 ## Conventions
 

@@ -30,6 +30,25 @@
   `ACTION_MIDI_NOTE` / `ACTION_MIDI_CC` / `ACTION_MODE` implemented. Mode 1 plays
   chromatic notes from C3 with CC 16/17 on the encoders and sustain on enc0's
   switch; enc1's switch and console `m` flip modes
+- Config persistence (roadmap step 5): four profile slots in the top 32 KB of
+  flash, `src/storage.h` as the on-flash format and `src/storage.c` as the only
+  file that touches flash, written through `flash_safe_execute()`. `config_init()`
+  loads the boot slot and falls back to the compiled defaults; `config_changed()`
+  + `actions_config_changed()` make a reload safe under a held key or a playing
+  macro. The console is line-based now and gained `slots` / `save` / `load` /
+  `use` / `name` / `erase` / `defaults` / `set` / `bind`
+- Config protocol (roadmap step 6): a second HID interface at 6 with a vendor
+  usage page and a 64-byte interrupt IN/OUT pair, `src/rawhid.c` as the frame
+  transport and `src/proto.c` as the policy over it, with `src/proto.h` the third
+  wire format after `config.h` and `storage.h`. Strictly host-driven
+  request/response, fourteen verbs: handshake, chunked read and write around one
+  staging buffer, apply, abort, defaults, and the six slot verbs. Nothing is
+  applied before APPLY, which CRC-checks and then runs the new
+  `config_validate()` — semantic validation that `config_init()` and
+  `config_load()` also use, via the new `storage_slot_peek()`. The keyboard's
+  endpoint size is pinned to a literal 16 so the shared `CFG_TUD_HID_EP_BUFSIZE`
+  going to 64 cannot move it. `scripts/detent_proto.py` is the host side and the
+  permanent test harness
 
 ## Next (on hardware)
 
@@ -94,10 +113,92 @@ Step 4 (MIDI mode):
 - Regression: mode 0 still types hex digits with no terminal attached, and the
   `r3c3` macro still plays
 
+Step 5 (config persistence):
+
+- Fresh device, never written: `slots` shows all four empty and boot slot 0, `d`
+  says "from defaults" and matches `src/config.c`. This is the erased-flash
+  fallback path, and it is also the first thing this firmware has ever done that
+  would fail if the linker had really used 2 MB
+- `set ch 5`, then power-cycle *without* saving: channel is 1 again. Nothing may
+  persist by accident
+- `set ch 5`, `save 0`, unplug and replug (not `r`): `d` shows channel 5. **This
+  is the roadmap's "done when"**
+- `bind 0 r0c0 key 0x1e`, `save 0`, power-cycle, press r0c0: the host types `1`
+- Round-trip: `d`, then paste a cell's spec verbatim after `bind <mode> <input>`
+  and confirm `d` is unchanged. What the dump prints, `bind` must accept
+- `load 1` with slot 1 empty: refuses and leaves the active config alone
+- `save 1`, `use 1`, power-cycle: `slots` shows slot 1 booting and active. Then
+  `use 0` and confirm the switch works both ways
+- Hold a key and type `save 0`: prints "busy", writes nothing
+- Trigger the `r3c3` macro and `load 0` while it plays: the macro stops cleanly,
+  `s` shows it idle, and no modifier is stuck on the host
+- Mode 1, hold a key that sounds a note, then `load 0`: the DAW gets its Note Off
+- `save 0` fifty times: `seq` climbs in `slots` and the console, HID and MIDI all
+  still work — the repeated ~50 ms interrupts-off stalls must not wedge USB
+- `erase 0`, power-cycle: back to compiled defaults, still enumerates
+
+Step 6 (config protocol):
+
+- Enumeration before any frame: `lsusb -d 2e8a:000a -v` shows **7** interfaces,
+  a second HID at 6 carrying an interrupt IN *and* OUT endpoint, and the keyboard
+  at 2 still reporting `wMaxPacketSize 16` — that last one is the test that
+  `CFG_TUD_HID_EP_BUFSIZE` going to 64 did not leak into the keyboard's
+  descriptor
+- Console, `s` / `r` / `b`, the 1200-baud touch and `picotool reboot` all still
+  work: the reset interface must still be number 3
+- `ls /dev/hidraw*` shows one more node than before, and
+  `scripts/detent_proto.py list` picks the right one and says why
+- On Windows: keyboard, MIDI and the reset interface still bind as before, and
+  the config interface appears as a plain HID device with no driver prompt. This
+  is the fourth interface layout under 2e8a:000a — expect to uninstall stale
+  entries first (Device Manager, show hidden devices)
+- On Windows **without** administrator, `detent_proto.py hello` finds the config
+  interface and *skips* the keyboard interface rather than failing on it
+- `detent_proto.py hello` reports proto 1, config v2, 2264 bytes in 41 chunks,
+  and a `board_id` matching the CDC serial string
+- `detent_proto.py read` twice: byte-identical, both matching the CRC the device
+  declared
+- **The round trip:** `detent_proto.py bind 0 r0c0 key 0x1e`, then press r0c0 in
+  a text field — it types `1`, not `0`, with nothing reflashed. **This is the
+  roadmap's "done when"**
+- Then `detent_proto.py save 0`, unplug and replug (not `r`): r0c0 still types
+  `1`, and the console's `d` agrees with `detent_proto.py dump` line for line
+- Edit a macro *step* over the wire, which the console cannot do: rewrite slot 0
+  to type `wire` instead of `detent`, apply, press r3c3
+- Round-trip the two front ends: paste a cell from `detent_proto.py dump` into
+  the console's `bind` and confirm both dumps are unchanged
+- **Refusals, each with its exact status:** hold a key and `save 0` →
+  `ERR_BUSY`, nothing written; hold a key and `apply` → `ERR_BUSY`, the live
+  config unchanged; corrupt one payload byte → `ERR_CRC` and the next `read` is
+  unchanged; `key[0][0].type = 99` → `ERR_INVALID` at offset 8; `reserved[0] = 1`
+  → `ERR_INVALID` at offset 188; `save 9` → `ERR_ARG`; `load` an empty slot →
+  `ERR_SLOT_EMPTY`
+- Interleave a read into a half-finished write: the write is abandoned, the next
+  `WRITE_CHUNK` gets `ERR_SEQUENCE`, and a `hello` recovers
+- Kill the harness mid-write (Ctrl-C between chunks), then `hello` and a full
+  write: it succeeds, and the config was never half-applied. Same after an
+  unplug/replug mid-write, with `hello` showing the transfer idle
+- **The sustain test:** in mode 1, hold enc0's shaft switch (CC 64 = 127) and
+  `apply` — it must refuse with `ERR_BUSY`. Then, holding it, use the console's
+  `m` and `load`: the DAW's sustain pedal must come back up, on the channel the
+  press used
+- **The latch test, over the wire:** hold a key in mode 1, `apply` a config that
+  rebinds that key, release. No stuck note, no stuck key, `s` shows nothing held
+- **Stress:** `detent_proto.py read` 200 times in a loop while typing on the
+  board and turning both encoders. Every read verifies its CRC, no keystroke is
+  dropped, the console event stream keeps flowing, and `s` shows `0 dropped`
+- **Stress:** `save 0` over the wire fifty times: `seq` climbs in `slots`, and
+  HID, MIDI and the console all survive the repeated interrupts-off stalls
+- **Stress:** fire two frames back to back without waiting for the first reply.
+  The device answers both, or reports the loss in `rx_dropped` — never wedges,
+  and never answers the wrong `seq`
+- Regression: with the harness idle but the device open, mode 0 still types hex
+  digits with no terminal attached, the `r3c3` macro still plays, both encoders
+  still move volume and track, mode 1 still sounds notes in a DAW, and every
+  step-5 console command behaves as it did
+
 ## Later (staged plan in roadmap.md)
 
-5. Config persistence in spare flash, versioned + CRC (step 5)
-6. Host config protocol over vendor HID reports (step 6)
 7. Desktop configurator app, Windows first (step 7)
 
 - Install picotool with libusb so `picotool load` / `reboot -f -u` work

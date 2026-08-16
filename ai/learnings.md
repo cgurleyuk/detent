@@ -144,6 +144,67 @@ by reading its CMake and headers, unless marked otherwise.
   and `tud_remote_wakeup()` would be refused. While suspended, `tud_hid_ready()`
   is simply false and reports wait; a key press cannot wake the host.
 
+## Two HID interfaces
+
+Verified by reading `lib/tinyusb/src/class/hid/hid_device.c` and `device/usbd.c`
+in the same 2.3.0 tree, and by dumping the built image's descriptors with
+`arm-none-eabi-objdump -s -j .rodata`.
+
+- **HID instance numbers are descriptor order, not interface numbers.**
+  `hidd_open()` claims the first `_hidd_itf[]` slot whose `ep_in` is 0 as it
+  walks the configuration descriptor, and `hidd_reset()` zeroes the table on
+  every SET_CONFIGURATION. Deterministic — but only as long as the keyboard's
+  `TUD_HID_DESCRIPTOR` stays *before* the config interface's in `usbd_desc_cfg[]`.
+  Swap them and keystrokes go out the config endpoint, silently.
+- **The single-instance `tud_hid_*` aliases keep working with `CFG_TUD_HID 2`.**
+  They are unconditional `static inline` wrappers around `tud_hid_n_*(0)` with no
+  `#if CFG_TUD_HID == 1` guard, so `hid.c` needed no change at all. It is now
+  only correct *because* the keyboard is instance 0, which is what the
+  `static_assert` in `usb_descriptors.c` pins down.
+- **`CFG_TUD_HID_EP_BUFSIZE` is global to every instance, not per-interface.**
+  `_hidd_epbuf[CFG_TUD_HID]` gives each instance three buffers of that size. So
+  raising it to 64 for the config interface costs the keyboard 96 bytes it does
+  not use — and, more importantly, would have moved the keyboard's
+  `wMaxPacketSize` if its descriptor still spelled the size that way. It does
+  not: `USBD_HID_EP_SIZE` is a literal 16 with a `static_assert` explaining why
+  the two constants disagree on purpose.
+- **The OUT endpoint is re-armed into the same buffer the moment
+  `tud_hid_set_report_cb` returns.** There is no flow control and no second
+  buffer, so the callback must copy. A "keep the latest frame" slot is not merely
+  small, it is wrong: two frames arriving inside one main-loop iteration lose the
+  first with nothing to show for it. Hence the ring in `rawhid.c`.
+- **`tud_task()` runs in *two* contexts, not one.** The low-priority IRQ, and
+  thread context inside `printf`/`stdio_flush`/`getchar`, which pump it while
+  holding `stdio_usb_mutex` (`stdio_usb.c`). So a `printf` inside
+  `tud_hid_set_report_cb` would re-enter a mutex the same thread already holds
+  and stall for `PICO_STDIO_DEADLOCK_TIMEOUT_MS`. It is also what makes the
+  receive ring's single-producer/single-consumer argument hold: the producer can
+  be nested inside a console print, but the consumer never prints, so the
+  consumer is never nested inside the producer.
+- **`tud_hid_get_report_cb` returning 0 stalls the request, which is fine —
+  until someone wires up a real response.** `hid_device.c` asserts
+  `xferlen > 0`, and the driver prepends a report-ID byte on that path. Answers
+  belong on the interrupt IN endpoint, where neither applies.
+- **`TUD_HID_INOUT_DESCRIPTOR` emits OUT before IN, and that is fine.**
+  `usbd_open_edpt_pair()` sorts by direction rather than by order; what it does
+  require is that both are `TUSB_XFER_INTERRUPT`, which the macro guarantees.
+- **`report_desc_len` comes from the configuration descriptor, not the
+  callback.** Each interface's `sizeof(...)` argument must match the array
+  `tud_hid_descriptor_report_cb` returns for *that instance*; a mismatch is a
+  truncated or over-read report descriptor and a device that enumerates as
+  garbage.
+- **Endpoint budget is not close to a constraint.** The RP2040 allocator rounds
+  each endpoint to 64 bytes and doubles bulk, against `USB_DPRAM_MAX - 0x180` =
+  3712 bytes. Six endpoints came to 640; the two new 64-byte interrupt endpoints
+  take it to 768, or 21%. Endpoint *numbers* are 1–5 of a possible 16.
+- **Appending an interface after MIDI is safe; inserting between 4 and 5 is
+  not.** The "MIDI must stay last" rule is really "nothing between the
+  AudioControl and MIDIStreaming pair", since `baInterfaceNr` is hardcoded to
+  `itfnum + 1`. Appending at 6 also leaves
+  `PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF=3` correct. Worth remembering that
+  this is the fourth interface layout under 2E8A:000A, and Windows caches
+  composite layout per VID/PID — stale entries need uninstalling.
+
 ## USB MIDI
 
 Verified by reading `lib/tinyusb/src/device/usbd.h` and `class/midi/midi_device.c`
@@ -153,9 +214,11 @@ in the same 2.3.0 tree.
   `_itfnum`, MIDIStreaming at `_itfnum + 1`, 88 bytes, two bulk endpoints (Audio
   v1.0 endpoint descriptors are 9 bytes, not 7). Unlike CDC there is no IAD to
   group them: the only thing tying them together is the AC header's
-  `baInterfaceNr`, hardcoded to `(_itfnum) + 1`. So the pair must stay adjacent
-  and MIDI must stay the *last* function — anything inserted between them splits
-  the function on Windows while Linux still looks fine.
+  `baInterfaceNr`, hardcoded to `(_itfnum) + 1`. So the pair must stay adjacent —
+  anything inserted *between* them splits the function on Windows while Linux
+  still looks fine. (Step 4 recorded this as "MIDI must stay the last function".
+  Step 6 appended the config HID interface at 6 and the pair is untouched, so the
+  rule is only about the gap between 4 and 5, not about what follows 5.)
 - **Appending MIDI keeps the reset interface number**, which is why it went at
   4/5 rather than anywhere tidier: `PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF` is
   pinned to 3 in CMake and asserted against the descriptor table.
@@ -202,18 +265,47 @@ serialization rules rather than convenience ones.
 - **The layout asserts are the test for the file.** There is no host test suite,
   so `static_assert(sizeof(detent_config_t) == 2264)` plus the `offsetof`s are
   what catch a field that silently moved.
-- **It must stay under 4096 bytes** — one RP2040 flash sector, so step 5 is a
-  single erase + program with room for a header and CRC. Fixed-size macro slots
+- **It must stay under 4096 bytes** — one RP2040 flash sector, so a save is a
+  single erase + program with room for `storage_header_t`. Fixed-size macro slots
   are what keep it there (2264 bytes today, with two binding layers).
-- **Layout changes are free only until step 5.** Version 2 (the mode dimension
-  and the settings block) moved every offset after `key[]` and cost nothing,
-  because nothing had ever been persisted. After flash lands, the same change is
-  a migration — so anything structural should happen before it.
+- **Layout changes now cost a migration.** Version 2 (the mode dimension and the
+  settings block) moved every offset after `key[]` and cost nothing, because
+  nothing had ever been persisted. Step 5 has landed, so that window is closed:
+  a struct change means either a `CONFIG_VERSION` bump that invalidates every
+  saved slot (they fail validation and fall back to defaults — safe, but the
+  user's profiles are gone) or a real reader for the old layout.
 - **Grow it through `reserved`**, which is zeroed, so an old image reads new
   fields as "off". Bump `CONFIG_VERSION` only when an existing field changes
   meaning; appending does not need it.
-- **`MACRO_END` and `ACTION_NONE` are both 0** so erased flash and a zeroed
-  buffer are valid, inert config rather than something to special-case.
+- **`MACRO_END` and `ACTION_NONE` are both 0** so a zeroed buffer is valid,
+  inert config rather than something to special-case. Note that *erased* flash
+  is `0xFF`, not `0x00` — an erased slot is rejected on magic, which is the
+  intended fresh-device path, not read as an empty config.
+
+## Flash writes
+
+- **`flash_safe_execute()` does nothing without being told about the other
+  core.** With no `pico_multicore`, `get_flash_safety_helper()` returns NULL and
+  every call returns `PICO_ERROR_NOT_PERMITTED` — or asserts, since
+  `PICO_FLASH_ASSERT_ON_UNSAFE` defaults to 1. `PICO_FLASH_ASSUME_CORE1_SAFE=1`
+  in `CMakeLists.txt` is what makes it reduce to a plain
+  `save_and_disable_interrupts()` on core 0.
+- **A sector erase stalls everything for tens of milliseconds** with interrupts
+  off, so `pico_stdio_usb`'s IRQ cannot run `tud_task()`. USB survives that (the
+  host sees NAKs); what it does not survive is indefinite starvation, which is
+  why writes are one-shot and command-driven, never periodic. Print *before* the
+  stall and flush — nothing drains the CDC port while interrupts are masked, and
+  the stdio mutex is not IRQ-safe.
+- **Nothing at link time stops the image from growing into the config region.**
+  There is no custom linker script here, so `storage_init()` compares the
+  `PROVIDE`d `__flash_binary_end` against the region base at boot and refuses
+  every write if they overlap. Check it with
+  `nm build/dev/detent_fw.elf | grep __flash_binary_end` — it is an absolute XIP
+  address, so subtract `0x10000000` to get the offset the region math uses.
+- **`flash_range_erase`/`flash_range_program` take offsets from `XIP_BASE`, but
+  reads are a plain pointer at `XIP_BASE + offset`.** Mixing the two conventions
+  is the easy mistake; `storage.c` keeps `flash_at()` as the only place the base
+  is added.
 
 ## Hardware notes
 

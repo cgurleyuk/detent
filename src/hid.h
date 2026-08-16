@@ -1,6 +1,9 @@
 /*
- * HID transport: owns the composed keyboard report and the consumer queue, and
- * is the only file in the project that calls TinyUSB.
+ * HID transport: owns the composed keyboard report and the consumer queue.
+ *
+ * One of the three files that call TinyUSB, with midi.c and rawhid.c, and all
+ * three follow the same rule: every call is made with interrupts masked
+ * (learnings.md, "HID send side").
  *
  * It holds no policy -- what a key does lives in the config (config.h) and is
  * dispatched by actions.c, which drives the two layers below. Two layers rather

@@ -172,8 +172,179 @@ Costs, measured against step 3: +3240 bytes of flash and +884 bytes of RAM (the
 MIDI class driver and its FIFOs, the second layer of bindings, the 128-byte CC
 value table and the per-note channel array).
 
+## Config persistence (roadmap step 5, done)
+
+The config stops being compiled in. Decisions, and why:
+
+- **Four profile slots, not one blob.** The roadmap said one; a board that is a
+  macro pad in mode 0 and a MIDI controller in mode 1 wants more than one saved
+  arrangement, and slots are the same machinery with an index on it. Slot 0 with
+  nothing else used *is* the single-config case, so nothing was paid for the
+  generality. A separate directory sector records which slot boots: putting that
+  byte inside a slot would be circular, and switching profiles would mean
+  rewriting 2264 bytes to change one.
+- **The region is the top 32 KB, and the image is checked against it at boot.**
+  Flash grows up from `0x10000000`, config grows down from the end, so neither
+  moves when the other does. Nothing at link time enforces the gap -- there is no
+  custom linker script here and adding one to carve out 32 KB is a bigger lever
+  than the problem -- so `storage_init()` compares `__flash_binary_end` against
+  the region base once and latches a flag that makes every write refuse and say
+  why. Today the image ends at 0x1000cb44 and the region starts at 0x103f8000.
+- **One sector per slot, so a write is one erase plus one program.** That is
+  precisely what `config.h`'s "under 4096 bytes" assert was for. The sector is
+  staged in a 4 KB RAM buffer and programmed whole: there is no window in which a
+  page carrying a valid magic has been written but the payload behind it has not,
+  and no slot can damage its neighbour.
+- **`flash_safe_execute()` rather than a bare `save_and_disable_interrupts()`.**
+  Both reduce to the same thing on a single-core build, but this way the SDK owns
+  the correctness argument. It needs `PICO_FLASH_ASSUME_CORE1_SAFE=1` to work at
+  all without `pico_multicore` -- omit it and every write returns
+  `PICO_ERROR_NOT_PERMITTED`, or asserts, since `PICO_FLASH_ASSERT_ON_UNSAFE`
+  defaults to 1.
+- **Validation is layered and cheapest-first**: header magic, then version, then
+  payload size, then a CRC-32 of the payload, then the payload's own
+  magic/version/size. An erased sector is all `0xFF` and dies on the first test,
+  so the fresh-device path and the corrupt-flash path are deliberately the same
+  path: fall back to the compiled defaults. A bad *directory* means "boot slot 0"
+  rather than a refusal to boot -- losing which profile was selected is
+  recoverable, not booting is not.
+- **`storage.c` is bytes, `config.c` is policy.** The storage layer knows nothing
+  about what a config means and never prints, the way `hid.c` and `midi.c` are
+  transport only. Nothing above `config.c` learns that flash exists --
+  `config_init()` still has the signature it had in step 3, and `main.c` did not
+  change.
+- **`storage.h` is a second wire format**, so it follows `config.h`'s rules for
+  the same reason: the desktop app will parse a slot image, so a host compiler
+  must be able to build the header. That is why `FLASH_SECTOR_SIZE` is spelled
+  out as `STORAGE_SECTOR_SIZE` and cross-checked against the SDK in the `.c`.
+- **`config_changed()` is the single seam for "the config moved under you."**
+  The press-time latch from step 4 already protects a held key, but the macro
+  player does not have that property: `macro_program()` hands back a pointer
+  *into* the live config and walks it across many main-loop iterations. So a
+  reload stops the player rather than trusting it, drops every latched binding,
+  and sounds every Note Off, before re-seeding the mode. Step 6 gets this for
+  free -- writing the active config is the same event as loading a slot.
+- **Writes refuse while input is live.** A held key, a down encoder switch or a
+  playing macro means "busy", because the erase stalls the world for tens of
+  milliseconds with interrupts off and would strand a report mid-flight. The
+  console prints and flushes *before* entering the stall, never during: nothing
+  drains the CDC port while interrupts are masked.
+- **The console went line-based.** The new commands take arguments, which one
+  char per loop iteration cannot express. The one-letter commands survive
+  verbatim and now need Enter, and the console echoes what is typed because tio
+  and picocom both leave local echo off.
+- **`set` and `bind` exist because otherwise there was nothing to save.**
+  Nothing mutated the active config at runtime, so `save` could only ever have
+  persisted the compiled defaults, and "a config change survives power-cycle"
+  would have been untestable. `bind`'s vocabulary deliberately mirrors
+  `print_action()`, so a line of `d` output can be typed back in. Editing macro
+  *steps* is left to the desktop app; they persist as part of the blob either way.
+- **Numbers are decimal or explicit `0x`, never octal.** The first cut used
+  `strtoul(base 0)`, which rejects the bare hex `d` was printing (`kc=1e`) and
+  silently reads `010` as 8 — so the obvious move, pasting a cell out of the
+  dump, failed every time. Bare hex stays rejected because `10` cannot mean both
+  10 and 16; instead `print_action()` emits the `0x` and drops its `mod=`/`vel=`
+  labels, which is what actually makes the dump re-typable. The parser is
+  hand-rolled, so `<stdlib.h>` is gone from `console.c`.
+- **No wear levelling and no A/B journalling.** One erase per explicit `save` at
+  100k cycles a sector is decades of human-scale use. A power loss mid-write
+  corrupts that one slot, which then fails its CRC and falls back -- reported,
+  not silent.
+- **`CONFIG_VERSION` stayed at 2.** The struct did not move, which was the point
+  of doing the v2 reshuffle before this step. From here a layout change costs a
+  migration.
+
+Costs, measured against step 4: +8068 bytes of flash (`storage.c`, the command
+parser, and newlib's `strtoul`) and +4488 bytes of RAM, 4096 of it the sector
+staging buffer.
+
+## Config protocol (roadmap step 6, done)
+
+The config is now readable and writable by a program, over a second HID
+interface, without reflashing. `src/rawhid.c` moves 64-byte frames and
+`src/proto.c` decides what they mean; `src/proto.h` is the third wire format,
+after `config.h` and `storage.h`. `scripts/detent_proto.py` is the host side and
+the permanent test harness.
+
+Decisions, and why:
+
+- **A second HID interface, not vendor reports on the keyboard's.** The roadmap
+  called for the latter; it does not survive contact with the hosts it was meant
+  to please. Windows and macOS both refuse user-mode access to keyboard
+  top-level collections, so a configurator would have had to find the vendor
+  collection through per-collection device paths — exactly the fragility the
+  choice was supposed to avoid. Interface 2 also has no OUT endpoint, so every
+  host-to-device frame would have gone through control-pipe SET_REPORT, and
+  report IDs would have cost a byte of every frame. A vendor usage page on its
+  own interface is what QMK/VIA raw HID does, which is why hidapi and WebHID
+  need no persuading.
+- **Appended at interface 6, never inserted.** Same rule that put MIDI at 4/5:
+  the reset interface number is pinned by a CMake define, and
+  `TUD_MIDI_DESCRIPTOR` hardcodes its AudioControl `baInterfaceNr` to
+  `itfnum + 1`, so the MIDI pair must stay adjacent. Appending is the only move
+  that disturbs neither. Verified out of the built image rather than assumed.
+- **The keyboard's endpoint size is now a literal 16, not
+  `CFG_TUD_HID_EP_BUFSIZE`.** That macro is global to every HID instance and had
+  to become 64 for the config interface. Left as it was, it would have raised the
+  keyboard's `wMaxPacketSize` from 16 to 64 — a host-visible change to a
+  descriptor Windows has already cached, buying nothing. The two constants now
+  deliberately disagree, which is why there is both a comment and a
+  `static_assert` on it: this reads as a bug otherwise, and "fixing" it would be
+  a regression.
+- **Strictly host-driven request/response, one frame each way.** No unsolicited
+  device frames, so the IN endpoint is silent unless something was asked and
+  there is no race between a response and an event. Commands `0x80`–`0xFF` are
+  reserved for the device-originated direction step 7 will want, so that door
+  stays open without being designed now.
+- **The frame header is 8 bytes, not 4.** `seq` is echoed, because a host that
+  times out once is otherwise permanently one frame out of phase and every such
+  bug presents as data corruption. `len` states the short final chunk instead of
+  making the host infer it. Costs three chunks out of 41.
+- **Received frames go into a ring, not a slot.** TinyUSB re-arms the OUT
+  endpoint into the same buffer the instant `tud_hid_set_report_cb` returns, so
+  a "latest frame" slot loses requests silently. Four deep, single-producer /
+  single-consumer: the producer is `tud_task()` and the consumer is
+  `proto_task()`, which never prints and therefore can never be nested inside
+  the producer — which is what lets the receive path skip interrupt masking.
+- **Nothing is applied before APPLY.** So every way a transfer can end badly —
+  a stray verb, an abort, a host that dies mid-write, a replug — costs exactly
+  nothing, and there is no half-written config to reason about. A BEGIN verb
+  seizes the staging buffer; a continuation verb at the wrong moment is refused
+  without disturbing what is in flight. Deliberately no timeout: a stale
+  transfer costs nothing, and a timer would only create a way for firmware and
+  host to disagree about whose fault a failure was.
+- **`config_validate()` rejects rather than sanitizes.** A clamp breaks
+  byte-identical write-then-read, which is the property the desktop app gets
+  built on; the one entity that can fix a bad config is on the other end of a
+  synchronous request; and a fault code plus an offset points at the offending
+  cell where a clamped value points at nothing. It is deliberately stricter than
+  `actions.c`, which tolerates an unknown action type on purpose so a slot
+  written by a newer build degrades to "that key does nothing".
+- **Validation is not only for the protocol.** `storage.c` checks the container
+  and stops, which left "intact but nonsense" as a way to boot. `config_init()`
+  and `config_load()` now validate before copying — through the new
+  `storage_slot_peek()`, which reads the payload where it lies in XIP rather
+  than needing a second 2.2 KB buffer, so a rejected slot still leaves the live
+  config untouched.
+- **APPLY, LOAD and DEFAULTS refuse while anything is held**, not just the four
+  flash verbs. This qualifies step 5's claim that `config_changed()` makes a
+  reload safe under a held key: it is true for keys, macros and notes, and it
+  was not true for a held CC, whose owed 0 nobody sent. That is fixed
+  separately, but gating every state-changing verb on one condition removes the
+  class rather than the instance.
+- **The two front ends share one vocabulary.** `detent_proto.py`'s `dump` emits
+  exactly what the console's `d` emits and its `bind` parses exactly what the
+  console's `bind` parses, down to refusing bare hex. So the two implementations
+  can be diffed against each other on hardware, which is a free check on the
+  whole struct layout — and a spec pasted from either works in both.
+
+Costs, measured against step 5: +3528 bytes of flash and +2988 bytes of RAM
+(2264 of it the staging buffer, 336 the HID driver's second set of endpoint
+buffers, the rest the receive ring and the held response frame).
+
 ## Next milestones
 
 The full staged plan to a configurable board with a desktop app is in
-`roadmap.md`. Remaining: flash persistence → config protocol → desktop app. Each
-is a layer over the step-3 struct rather than a change to it.
+`roadmap.md`. Remaining: the desktop app, which is UI over a protocol that is
+now proven rather than sketched — and `detent_proto.py` is the reference
+implementation of its client half.

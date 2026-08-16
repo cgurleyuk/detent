@@ -3,7 +3,7 @@
  * outgoing message queue and the sounding-note bookkeeping, and holds no policy
  * -- what an input plays lives in the config and is dispatched by actions.c.
  *
- * Together with hid.c this is the only other file that calls TinyUSB, and it
+ * One of the three files that call TinyUSB, with hid.c and rawhid.c, and it
  * follows the same rule: every call is made with interrupts masked, because
  * pico_stdio_usb services tud_task() from an IRQ that would otherwise deadlock
  * against our endpoint claim (learnings.md, "HID send side").

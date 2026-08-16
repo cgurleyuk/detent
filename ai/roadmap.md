@@ -62,7 +62,7 @@ or console command). Mode and mappings live in the step-3 struct.
 
 **Done when:** a DAW sees the encoders as CC input and modes flip at runtime.
 
-### 5. Persistence
+### 5. Persistence — done
 
 Write the config struct to the spare ~3.9 MB of flash: versioned header + CRC,
 fall back to compiled defaults on mismatch. RP2040 gotchas live here — flash
@@ -71,7 +71,15 @@ makes this easier. Console gets `save` / `load` / `dump` commands.
 
 **Done when:** a config change survives power-cycle.
 
-### 6. Config protocol
+Landed as **four profile slots** rather than one blob — the same machinery
+indexed, plus a directory sector recording which one boots. One config was never
+the interesting case for a board that is a macro pad in one mode and a MIDI
+controller in the other. The console also had to grow arguments, so it is
+line-based now, and it gained `set` and `bind` editors: without something that
+mutates the active config at runtime, `save` could only ever have persisted the
+compiled defaults.
+
+### 6. Config protocol — done
 
 Get/set config over the wire. Vendor HID reports on the existing HID interface
 is the default choice (WebHID/hidapi-friendly, driverless on Windows). Four
@@ -80,6 +88,22 @@ Python/hidapi script, not the real app — that script stays as the protocol tes
 harness forever.
 
 **Done when:** a key can be reconfigured from the host without reflashing.
+
+Landed on a **second HID interface** rather than vendor reports on the existing
+one. The vendor-report plan does not survive contact with the hosts it was meant
+to please: Windows and macOS both refuse user-mode access to a keyboard
+collection, so a configurator would have had to reach the vendor collection
+through per-collection device paths, and interface 2 has no OUT endpoint, so
+every host-to-device frame would have ridden control-pipe SET_REPORT. A separate
+interface with a vendor usage page costs one interface and two endpoints (768 of
+3712 DPRAM bytes, from 640) and is what QMK/VIA raw HID already does, so hidapi
+and WebHID need no persuading. It is appended at interface 6, which is what
+keeps the pinned reset interface at 3 and the MIDI pair adjacent at 4/5.
+
+The four verbs became fourteen: a version handshake the host must send first,
+chunked read and write around one staging buffer, apply, abort, defaults, and
+the six slot verbs the console already had. The slot verbs are one-liners over
+`config.c` and `storage.c`, and step 7 needs every one of them.
 
 ### 7. Desktop app
 

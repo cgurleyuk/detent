@@ -3,20 +3,22 @@
 Firmware for `detent`, a custom 4x4 macro keypad with two rotary encoders,
 built around an RP2040.
 
-The firmware is a composite USB device: CDC console, HID keyboard, and USB-MIDI.
-Everything it does is described by one serializable config struct: per-input
-actions (keycode, consumer usage, macro, MIDI note, MIDI CC, or mode switch) in
-two binding layers, plus 16 macro slots. Today that config is compile-time —
-`src/config.c` is the single table you edit — but it is already laid out to
-become the flash image and the wire format for host-side configuration.
+The firmware is a composite USB device: CDC console, HID keyboard, USB-MIDI, and
+a second HID interface carrying a config protocol. Everything it does is
+described by one serializable config struct: per-input actions (keycode,
+consumer usage, macro, MIDI note, MIDI CC, or mode switch) in two binding
+layers, plus 16 macro slots. That config lives in flash, in four profile slots,
+and can be edited and saved from the console *or* from the host over the
+protocol — the same struct is the flash image and the wire payload.
+`src/config.c` holds the compiled defaults a blank device falls back to.
 
 Out of the box, in mode 0 (HID): keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a
 macro that types "detent", encoder 0 is a volume knob, encoder 1 skips tracks,
 and encoder 0's shaft switch mutes. In mode 1 (MIDI): the keys play a chromatic
 run from C3, the encoders drive CC 16 and CC 17, and encoder 0's switch is a
 sustain pedal. Encoder 1's switch flips between the two, as does `m` on the
-console. Flash persistence and the host protocol come with the next roadmap
-steps.
+console. The desktop app comes with the next roadmap step; until then
+`scripts/detent_proto.py` is the host side of the protocol.
 
 ## Hardware
 
@@ -47,15 +49,20 @@ src/main.c              init and the rate-gated poll loop
 src/matrix.{c,h}        column-drive matrix scan with per-key debounce
 src/encoder.{c,h}       quadrature decode and switch debounce
 src/events.{c,h}        event ring between the scanners and the console
-src/console.{c,h}       USB CDC output and single-key commands
+src/console.{c,h}       USB CDC output, line commands, and the config editors
 src/config.h            the config struct: wire/flash layout, with layout asserts
-src/config.c            the default config -- the one table you edit
+src/config.c            the compiled defaults, and where the active config comes from
+src/storage.{c,h}       flash profile slots: on-flash format, CRC, erase/program
 src/actions.{c,h}       config -> intent: input edges, modes, the macro player
 src/hid.{c,h}           HID transport: composed report, consumer queue, sending
 src/midi.{c,h}          USB-MIDI transport: message queue, sounding-note tracking
-src/usb_descriptors.c   composite USB descriptors: CDC + HID + reset + MIDI
+src/rawhid.{c,h}        protocol transport: 64-byte frames in and out
+src/proto.h             the config protocol: wire format, verbs, statuses
+src/proto.c             what a frame means: the state machine and the verbs
+src/usb_descriptors.c   composite descriptors: CDC + HID + reset + MIDI + config
 src/detent_tusb_config.h  TinyUSB feature config (via CFG_TUSB_CONFIG_FILE)
 scripts/check.sh        configure + build both presets
+scripts/detent_proto.py host side of the config protocol, and its test harness
 ai/                     project knowledge (plan, tasks, learnings)
 ```
 
@@ -111,9 +118,6 @@ Manager under "Ports (COM & LPT)", then:
 **Never set the speed to 1200.** That is the SDK's magic baud rate: opening the
 port at 1200 reboots the board into BOOTSEL. Handy on purpose, baffling by accident.
 
-Typed characters are not echoed — the commands below still work, you just will
-not see the keys you press.
-
 **Linux.**
 
 ```sh
@@ -136,9 +140,10 @@ ENC0 +1  pos=7   t=13002ms
 ENC1 SW DOWN   t=13440ms
 ```
 
-Commands:
+Commands are terminated with Enter, and the console echoes what you type
+(nothing local-echoes for it):
 
-| key | effect |
+| command | effect |
 |---|---|
 | `?` | help |
 | `s` | current state: mode, keys held, encoder positions and switches, drop counters |
@@ -146,7 +151,71 @@ Commands:
 | `m` | cycle the mode (binding layer) — the board has no LED, so this is the indicator |
 | `r` | reset the device |
 | `b` | reboot into BOOTSEL for reflashing |
+| `slots` | list the four flash profile slots: which boots, which is active, sizes, names |
+| `save [n]` | write the active config to slot `n` (default: the slot it came from) |
+| `load <n>` | load slot `n` |
+| `use <n>` | load slot `n` and make it the one that boots |
+| `name <n> <text>` | label a slot |
+| `erase <n>` | erase a slot |
+| `defaults` | restore the compiled defaults — RAM only, nothing written |
+| `set mode\|ch\|vel\|ccrel <v>` | edit the settings block |
+| `bind <mode> <input> <spec>` | rebind one input |
+
+Edits take effect immediately and are lost on power-cycle until `save`. Inputs
+are named `rNcN`, `kN`, `eNcw`, `eNccw` or `eNsw`; a spec is `none`,
+`key [mods] <keycode>`, `cons <usage>`, `macro <slot>`, `note <note> [vel]`,
+`cc <cc> <val|step>`, or `mode <n|cycle>`.
+
+Numbers are decimal, or hex with an explicit `0x` — `0x1e`, never bare `1e`,
+because `10` cannot mean both 10 and 16. `d` prints specs in exactly this form,
+so a dumped cell can be pasted after `bind <mode> <input>`:
+
+```
+d                           # ...    r0c0  key   0x00 0x1e
+bind 0 r0c0 key 0x1e        # row 0 col 0 types "1" in mode 0
+bind 1 e0cw cc 16 2         # encoder 0 clockwise steps CC 16 by 2
+set ch 5                    # MIDI channel 5
+save 0
+```
+
+A write refuses while a key is held or a macro is playing: it stalls the device
+for tens of milliseconds with interrupts off, which would strand a report
+mid-flight.
 
 Reset also works without the console, via the SDK's built-in support: a
 1200-baud touch on the port reboots into BOOTSEL, and `picotool reboot` works
 against the vendor reset interface.
+
+## Configuring from the host
+
+The board carries a second HID interface — a vendor usage page, one 64-byte
+interrupt endpoint each way — that reads and writes the same config struct the
+console edits. It needs no driver on any OS, and no administrator on Windows.
+
+`scripts/detent_proto.py` is the host side of that protocol and its test
+harness. It needs `pip install hidapi`, and on Linux it needs hidraw access:
+
+```
+# /etc/udev/rules.d/99-detent.rules
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000a", MODE="0660", TAG+="uaccess"
+```
+
+```sh
+./scripts/detent_proto.py list                  # what it sees, and why it picks one
+./scripts/detent_proto.py hello                 # the handshake, decoded
+./scripts/detent_proto.py dump                  # the config, in `d`'s exact format
+./scripts/detent_proto.py bind 0 r0c0 key 0x1e  # rebind one cell and apply it
+./scripts/detent_proto.py save 0                # persist it
+./scripts/detent_proto.py selftest              # the whole wire contract
+```
+
+The same script runs on Windows (`py detent_proto.py ...`) and under WSL2 with
+the board attached via usbipd-win. Its `bind` grammar and `dump` output are
+deliberately identical to the console's, so a spec pasted from either works in
+both — and the two dumps should be diffable line for line.
+
+Everything staged over the wire is checked before it is allowed to matter: a
+CRC over the whole payload, then a semantic pass that refuses an out-of-range
+keycode, an unknown action type, or a non-zero reserved byte, naming the exact
+offset it objected to. Nothing changes the running config until `apply`, and
+like the console, `apply` and every flash verb refuse while a key is held.
