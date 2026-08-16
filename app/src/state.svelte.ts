@@ -278,6 +278,71 @@ export class Session {
     }
   }
 
+  /**
+   * Load a slot over the live config.
+   *
+   * Discards local edits by definition -- the caller is expected to have asked
+   * first. Like APPLY, this runs the firmware's `config_changed()`, so it
+   * refuses while an input is held.
+   */
+  async loadSlot(slot: number): Promise<boolean> {
+    return this.#slotVerb((client) => client.load(slot));
+  }
+
+  /** Load a slot and make it the one that boots. Flash write. */
+  async useSlot(slot: number): Promise<boolean> {
+    return this.#slotVerb((client) => client.use(slot));
+  }
+
+  /** Erase a slot back to how a fresh device looks. Flash write. */
+  async eraseSlot(slot: number): Promise<boolean> {
+    return this.#slotVerb((client) => client.erase(slot), false);
+  }
+
+  /** Label a slot. Cosmetic -- the name lives in the directory sector, not in
+   *  the config. Flash write. */
+  async renameSlot(slot: number, label: string): Promise<boolean> {
+    return this.#slotVerb((client) => client.name(slot, label), false);
+  }
+
+  /**
+   * @param rereads whether this verb can have changed the live config, and so
+   *   needs the working copy re-read afterwards. Erase and rename cannot.
+   */
+  async #slotVerb(
+    verb: (client: DetentClient) => Promise<void>,
+    rereads = true,
+  ): Promise<boolean> {
+    const client = this.#client;
+    if (!client) return false;
+    this.busy = true;
+    this.error = null;
+    try {
+      await verb(client);
+      this.info = await client.status();
+      if (rereads) {
+        const config = await client.readConfig();
+        this.deviceCopy = config;
+        this.working = config.slice();
+        this.drift = false;
+        this.fault = null;
+      }
+      return true;
+    } catch (error) {
+      this.#reportWriteFailure(error);
+      return false;
+    } finally {
+      this.busy = false;
+      await this.refreshSlots();
+    }
+  }
+
+  /** Reload the compiled defaults into the live config. RAM only, so a power
+   *  cycle brings the saved config back. */
+  async restoreDefaults(): Promise<boolean> {
+    return this.#slotVerb((client) => client.defaults());
+  }
+
   #reportWriteFailure(error: unknown): void {
     this.fault = null;
 
@@ -301,6 +366,13 @@ export class Session {
         this.error =
           "The board cannot write to flash: the firmware image has grown into the " +
           "config region, so every slot verb refuses.";
+        return;
+      }
+      if (error.status === STATUS.ERR_SLOT_EMPTY) {
+        this.error =
+          "That slot holds nothing this firmware can use. Save a config into it " +
+          "first — pointing the boot slot at an empty one would quietly demote " +
+          "the board to its compiled defaults on the next power cycle.";
         return;
       }
     }

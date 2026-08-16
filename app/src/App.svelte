@@ -2,9 +2,13 @@
   import BindingEditor from "./ui/BindingEditor.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
   import Keypad from "./ui/Keypad.svelte";
+  import SlotManager from "./ui/SlotManager.svelte";
   import WriteBar from "./ui/WriteBar.svelte";
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
+
+  type Tab = "bindings" | "slots";
+  let tab = $state<Tab>("bindings");
 
   /** Which input the editor is showing. Null until something is picked. */
   let selected = $state<{ table: Table; index: number } | null>(null);
@@ -28,9 +32,11 @@
   });
 
   $effect(() => {
-    // A rejection is more useful with the offending cell already open.
+    // A rejection is more useful with the offending cell already open, and on
+    // the tab that shows it.
     const where = session.fault?.where;
     if (where?.kind === "binding" && where.table !== undefined && where.index !== undefined) {
+      tab = "bindings";
       selected = { table: where.table, index: where.index };
       session.viewMode = where.mode ?? session.viewMode;
     }
@@ -41,18 +47,29 @@
 
 <main>
   {#if session.status === "connected"}
-    <div class="workspace">
-      <div class="board">
-        <Keypad onpick={pick} {selected} {faulted} />
+    <nav class="tabs">
+      <button class:active={tab === "bindings"} onclick={() => (tab = "bindings")}>
+        Bindings
+      </button>
+      <button class:active={tab === "slots"} onclick={() => (tab = "slots")}>Slots</button>
+    </nav>
+
+    {#if tab === "bindings"}
+      <div class="workspace">
+        <div class="board">
+          <Keypad onpick={pick} {selected} {faulted} />
+        </div>
+        {#if selected}
+          <BindingEditor table={selected.table} index={selected.index} />
+        {:else}
+          <aside class="placeholder">
+            <p>Pick a key or an encoder action to change what it does.</p>
+          </aside>
+        {/if}
       </div>
-      {#if selected}
-        <BindingEditor table={selected.table} index={selected.index} />
-      {:else}
-        <aside class="placeholder">
-          <p>Pick a key or an encoder action to change what it does.</p>
-        </aside>
-      {/if}
-    </div>
+    {:else}
+      <SlotManager />
+    {/if}
 
     <div class="write">
       <WriteBar />
@@ -80,6 +97,17 @@
     padding: 0 16px 32px;
   }
 
+  .tabs {
+    display: flex;
+    gap: 4px;
+    padding: 14px 0 12px;
+  }
+
+  .tabs button.active {
+    background: var(--accent-dim);
+    border-color: var(--accent);
+  }
+
   .workspace {
     display: flex;
     gap: 20px;
@@ -102,7 +130,7 @@
   }
 
   .write {
-    margin-top: 8px;
+    margin-top: 12px;
   }
 
   .empty {

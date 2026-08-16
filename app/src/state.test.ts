@@ -296,6 +296,94 @@ describe("saving to a slot", () => {
   });
 });
 
+describe("slot management", () => {
+  it("loads a slot over the live config and re-reads it", async () => {
+    const { session } = await connected();
+    const original = session.deviceCopy!.slice();
+    await session.saveToSlot(0);
+
+    session.editCell("key", 0, 0, { type: ACTION.NONE, arg8: 0, arg16: 0 });
+    await session.writeToDevice();
+
+    expect(await session.loadSlot(0)).toBe(true);
+    // Both copies follow the board, not the edit that was overwritten.
+    expect(session.deviceCopy).toEqual(original);
+    expect(session.working).toEqual(original);
+    expect(session.dirty).toBe(false);
+  });
+
+  it("makes a slot the boot slot", async () => {
+    const { session } = await connected();
+    await session.saveToSlot(3);
+    expect(await session.useSlot(3)).toBe(true);
+    expect(session.info?.bootSlot).toBe(3);
+    expect(session.slots[3]).toMatchObject({ isBoot: true, isActive: true });
+    expect(session.slots[0]!.isBoot).toBe(false);
+  });
+
+  it("explains why an empty slot cannot become the boot slot", async () => {
+    const { session } = await connected();
+    expect(await session.useSlot(2)).toBe(false);
+    expect(session.error).toMatch(/holds nothing/i);
+    expect(session.error).toMatch(/compiled defaults/i);
+  });
+
+  it("erases a slot without disturbing the running config", async () => {
+    const { session } = await connected();
+    await session.saveToSlot(1);
+    const running = session.deviceCopy!.slice();
+
+    expect(await session.eraseSlot(1)).toBe(true);
+    expect(session.slots[1]).toMatchObject({ valid: false, seq: 0 });
+    expect(session.deviceCopy).toEqual(running);
+  });
+
+  it("renames a slot, and the name is not part of the config", async () => {
+    const { session } = await connected();
+    const before = session.deviceCopy!.slice();
+    expect(await session.renameSlot(2, "midi")).toBe(true);
+    expect(session.slots[2]!.name).toBe("midi");
+    // The label lives in the directory sector, so the config is untouched.
+    expect(session.deviceCopy).toEqual(before);
+  });
+
+  it("restores the compiled defaults in RAM, leaving flash alone", async () => {
+    const { session } = await connected();
+    const defaults = session.deviceCopy!.slice();
+
+    session.editCell("key", 0, 0, { type: ACTION.NONE, arg8: 0, arg16: 0 });
+    await session.writeToDevice();
+    const edited = session.deviceCopy!.slice();
+    await session.saveToSlot(0);
+
+    expect(await session.restoreDefaults()).toBe(true);
+    expect(session.deviceCopy).toEqual(defaults);
+    // The slot still holds what was saved.
+    expect(session.slots[0]).toMatchObject({ valid: true });
+    await session.loadSlot(0);
+    expect(session.deviceCopy).toEqual(edited);
+  });
+
+  it("refuses every slot verb on a board that cannot use flash", async () => {
+    const { session, device } = await connected();
+    device.storageOk = false;
+    expect(await session.saveToSlot(0)).toBe(false);
+    expect(await session.eraseSlot(0)).toBe(false);
+    expect(await session.renameSlot(0, "x")).toBe(false);
+    expect(session.error).toMatch(/cannot write to flash/i);
+  });
+
+  it("keeps the slot list in step after every verb", async () => {
+    const { session } = await connected();
+    await session.saveToSlot(1);
+    expect(session.slots[1]!.valid).toBe(true);
+    await session.renameSlot(1, "keys");
+    expect(session.slots[1]!.name).toBe("keys");
+    await session.eraseSlot(1);
+    expect(session.slots[1]).toMatchObject({ valid: false, name: "keys" });
+  });
+});
+
 describe("disconnecting", () => {
   it("forgets everything", async () => {
     const { session } = await connected();
