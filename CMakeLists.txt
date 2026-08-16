@@ -82,9 +82,12 @@ add_executable(detent_fw
     src/events.c
     src/console.c
     src/config.c
+    src/storage.c
     src/actions.c
     src/hid.c
     src/midi.c
+    src/rawhid.c
+    src/proto.c
     src/usb_descriptors.c
 )
 
@@ -115,12 +118,21 @@ target_compile_definitions(detent_fw PRIVATE
     # interface: keyboard dead on Windows while Linux looks fine.
     # usb_descriptors.c static_asserts this against the descriptor table.
     PICO_USB_RESET_MS_OS_20_DESCRIPTOR_ITF=3
+    # Required for flash_safe_execute() to do anything: it has to know the other
+    # core is not running from flash, and without pico_multicore it cannot find
+    # out. This firmware never launches core 1. Omit it and every config write
+    # returns PICO_ERROR_NOT_PERMITTED -- or asserts, since
+    # PICO_FLASH_ASSERT_ON_UNSAFE defaults to 1.
+    PICO_FLASH_ASSUME_CORE1_SAFE=1
 )
 
 target_link_libraries(detent_fw PRIVATE
     pico_stdlib         # hardware_gpio, pico_time, pico_stdio, pico_runtime, ...
     hardware_watchdog   # watchdog_reboot()
     pico_bootrom        # reset_usb_boot()
+    hardware_flash      # flash_range_erase() / flash_range_program()
+    pico_flash          # flash_safe_execute()
+    pico_unique_id      # the board ID in the protocol handshake
 )
 
 pico_enable_stdio_usb(detent_fw 1)

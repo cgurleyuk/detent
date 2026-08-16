@@ -30,10 +30,24 @@
 #define CFG_TUD_CDC_TX_BUFSIZE 64
 #define CFG_TUD_CDC_EP_BUFSIZE 64
 
-#define CFG_TUD_HID 1
-/* Largest report incl. report ID is the 9-byte keyboard report; 16 covers it
- * with room for the step-2 consumer-control report. */
-#define CFG_TUD_HID_EP_BUFSIZE 16
+/*
+ * Two HID interfaces: instance 0 is the keyboard, instance 1 is the config
+ * protocol's raw interface. TinyUSB assigns instances in descriptor order, and
+ * hid.c uses the single-instance tud_hid_* aliases, which are instance 0 -- so
+ * the keyboard must stay the first HID function in usb_descriptors.c.
+ */
+#define CFG_TUD_HID 2
+
+/*
+ * One 64-byte protocol frame. This macro is global to every HID instance rather
+ * than per-interface -- the driver gives each instance three buffers of this
+ * size -- so raising it for the config interface costs the keyboard 96 bytes of
+ * RAM it does not use, and would also have moved the keyboard's endpoint size
+ * if usb_descriptors.c still spelled it this way. It does not; see
+ * USBD_HID_EP_SIZE there, which stays at the 16 that covers the 9-byte keyboard
+ * report and the consumer report.
+ */
+#define CFG_TUD_HID_EP_BUFSIZE 64
 
 #define CFG_TUD_MIDI 1
 /* 64 = full-speed bulk max packet, same as the CDC data endpoints. The TX FIFO

@@ -511,6 +511,18 @@ bool actions_macro_active(void) {
     return player.active;
 }
 
+bool actions_input_idle(void) {
+    if (matrix_state() || player.active) {
+        return false;
+    }
+    for (uint i = 0; i < ENC_COUNT; i++) {
+        if (encoder_switch((uint8_t)i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 uint32_t actions_macros_dropped(void) {
     return macros_dropped;
 }

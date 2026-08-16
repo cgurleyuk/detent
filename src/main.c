@@ -2,10 +2,13 @@
  * detent -- 4x4 macro keypad + 2 rotary encoders on an RP2040.
  *
  * This build is a composite USB device: the CDC console reports every input
- * event and can reset the board, and the HID interface acts out whatever the
- * config table says -- keycodes, consumer usages, and macros. Behavior is a
- * pure function of that config (src/config.c); MIDI, flash persistence and the
- * host protocol come later.
+ * event, edits and saves the config, and can reset the board, while the HID and
+ * MIDI interfaces act out whatever the config says -- keycodes, consumer
+ * usages, macros, notes and CCs. Behavior is a pure function of that config,
+ * which is loaded from one of four flash profile slots at boot (src/storage.c)
+ * and falls back to the compiled defaults (src/config.c). A second HID
+ * interface carries the host config protocol (src/proto.c), so the same config
+ * is editable from a program without reflashing.
  *
  * Structure is deliberately boring: one core, one loop, two rate gates, no
  * interrupts and no timers. Scanning stays on the main loop so that printing --
@@ -21,6 +24,8 @@
 #include "hid.h"
 #include "matrix.h"
 #include "midi.h"
+#include "proto.h"
+#include "rawhid.h"
 
 #include "pico/stdlib.h"
 
@@ -57,6 +62,8 @@ int main(void) {
     console_init();
     hid_init();
     midi_init();
+    rawhid_init();
+    proto_init();
     actions_init();
 
     absolute_time_t next_encoder = make_timeout_time_us(ENCODER_POLL_PERIOD_US);
@@ -69,14 +76,18 @@ int main(void) {
         if (due(&next_matrix, MATRIX_SCAN_PERIOD_US)) {
             matrix_scan();
         }
-        /* Both before console_task(): keystrokes leave before the console gets
+        /* All before console_task(): keystrokes leave before the console gets
          * a chance to stall the loop on a stuffed CDC port. actions_task()
          * turns input edges into HID and MIDI intent and steps the macro
          * player; hid_task() and midi_task() are the transports that each get
-         * one message onto the wire. */
+         * one message onto the wire. proto_task() handles at most one host
+         * request -- after the two transports, because a keystroke matters more
+         * than a config frame, and before the console, because a SAVE it
+         * services stalls for ~50 ms and the console is the designated stall. */
         actions_task();
         hid_task();
         midi_task();
+        proto_task();
         console_task();
     }
 }
