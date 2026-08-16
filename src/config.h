@@ -32,6 +32,7 @@
 #include "board_pins.h"
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -182,13 +183,93 @@ typedef struct {
 
 /* --- API ----------------------------------------------------------------- */
 
-/* Load the compiled defaults into the active copy. Step 5 makes this try
- * flash first and fall back here; nothing else changes. */
+/* Bring up storage and load the boot slot, falling back to the compiled
+ * defaults when flash holds nothing this firmware can use. Call before
+ * actions_init(): this is the only entry point that may run before the rest of
+ * the firmware exists, so it deliberately does not notify anyone. */
 void config_init(void);
 
 /* The live config. Every behavioral decision in the firmware reads through
  * this pointer, so step 6 only has to write into what it returns. */
 const detent_config_t *config_active(void);
+
+/* --- Mutation ------------------------------------------------------------- */
+
+/*
+ * The one write handle: the console's editors today, the host protocol in step
+ * 6. Every edit must be followed by config_changed() before the next main-loop
+ * iteration, because actions.c holds state that the old config justified --
+ * latched bindings, a running macro's step pointer, sounding MIDI notes.
+ */
+detent_config_t *config_mutable(void);
+
+/* Re-stamp the header and tell actions.c to drop everything the outgoing
+ * config was holding. Idempotent, and cheap enough to call after a one-byte
+ * edit. */
+void config_changed(void);
+
+/* Reload the compiled defaults into the active copy. RAM only -- flash is
+ * untouched, so a power cycle brings the saved config back. */
+void config_defaults(void);
+
+/* --- Profile slots -------------------------------------------------------- */
+
+/* Persist the active config to a slot. False if the slot is out of range or
+ * the write did not read back clean. */
+bool config_save(uint8_t slot);
+
+/* Load a slot and apply it. The active config is left alone on failure, so a
+ * `load` of an empty slot is a no-op rather than a wipe. */
+bool config_load(uint8_t slot);
+
+/* Load a slot and make it the one that boots. Refuses if the slot does not
+ * hold a valid config -- pointing the boot slot at nothing would silently
+ * demote the device to compiled defaults on the next power cycle. */
+bool config_use(uint8_t slot);
+
+/* Which slot the active config came from, or CONFIG_SLOT_NONE when it came
+ * from the compiled defaults. */
+uint8_t config_slot(void);
+
+#define CONFIG_SLOT_NONE 0xFFu
+
+/* --- Validation ----------------------------------------------------------- */
+
+/*
+ * Why a config was rejected. Wire format -- the host protocol hands this back
+ * so a configurator can point at the cell it got wrong: never renumber.
+ */
+enum config_fault_code {
+    CONFIG_FAULT_NONE = 0,
+    CONFIG_FAULT_HEADER = 1,      /* magic, version or size */
+    CONFIG_FAULT_ACTION_TYPE = 2, /* not a value of enum action_type */
+    CONFIG_FAULT_ACTION_ARG = 3,  /* out of range for that action type */
+    CONFIG_FAULT_MACRO_OP = 4,
+    CONFIG_FAULT_MACRO_ARG = 5,
+    CONFIG_FAULT_SETTING = 6,  /* the device-wide settings block */
+    CONFIG_FAULT_RESERVED = 7, /* a reserved byte is not zero */
+};
+
+typedef struct {
+    uint16_t code;   /* enum config_fault_code */
+    uint16_t offset; /* byte offset of the offending field within the config */
+} config_fault_t;
+
+/*
+ * The semantic layer storage.c deliberately does not have: it validates the
+ * container (magic, size, CRC) and stops, so a config can be intact and still
+ * be nonsense. `fault` may be NULL; it names the first problem found.
+ *
+ * Rejects rather than sanitizes -- see config.c for why that is the right way
+ * around for something a host wrote.
+ */
+bool config_validate(const detent_config_t *cfg, config_fault_t *fault);
+
+/* A MACRO_DELAY longer than this is refused. Not a safety limit -- the player
+ * treats a delay as a deadline, not a sleep, and a macro is abortable -- but a
+ * host typo turning a key into a 65-second no-op is indistinguishable from a
+ * broken board, and no human-scale macro waits ten seconds. */
+#define CONFIG_MACRO_DELAY_MAX_MS 10000u
 
 /* --- Layout guarantees ---------------------------------------------------- */
 
@@ -199,6 +280,7 @@ const detent_config_t *config_active(void);
  */
 static_assert(sizeof(action_t) == 4, "action_t is a 4-byte wire cell");
 static_assert(sizeof(macro_step_t) == 4, "macro_step_t is a 4-byte wire cell");
+static_assert(sizeof(config_fault_t) == 4, "config_fault_t is a wire cell");
 
 static_assert(offsetof(detent_config_t, magic) == 0, "magic must come first");
 static_assert(offsetof(detent_config_t, version) == 4, "version offset is wire format");

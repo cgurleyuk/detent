@@ -1,11 +1,17 @@
 /*
- * The default config -- the one table you edit to change what this board does.
+ * The default config -- the one table you edit to change what this board does --
+ * plus the policy around the active copy: where it comes from at boot, and what
+ * has to happen when something rewrites it.
  *
  * Nothing here executes behavior; actions.c reads the active copy and turns it
- * into HID intent. This file is data.
+ * into HID intent. The flash layer under this file (storage.c) knows nothing
+ * about what a config means, and everything above it knows nothing about flash.
  */
 
 #include "config.h"
+
+#include "actions.h"
+#include "storage.h"
 
 #include "tusb.h"
 
@@ -128,17 +134,292 @@ static const detent_config_t default_config = {
 };
 
 /*
- * The active copy lives in RAM (2.2 KB of 264 KB) even though nothing writes to
- * it yet. That is the entire seam for what comes next: step 5 has config_init()
- * try flash and fall back to the defaults, step 6 has the host protocol write
- * into this buffer. Neither touches a line outside this file.
+ * The active copy lives in RAM (2.2 KB of 264 KB), and it is the seam the whole
+ * roadmap hangs off: flash loads into it at boot, the console's editors write
+ * into it, and step 6's host protocol will write into the same buffer. Nothing
+ * outside this file may write it, and nothing outside this file knows that
+ * flash exists.
  */
 static detent_config_t active;
 
-void config_init(void) {
+/* Which slot `active` came from, for the console's dump and for a bare `save`
+ * with no argument. */
+static uint8_t active_slot = CONFIG_SLOT_NONE;
+
+/* The compiled defaults, without notifying anyone. config_init() runs before
+ * hid_init() and midi_init(), so it must not reach into actions.c. */
+static void load_defaults(void) {
     memcpy(&active, &default_config, sizeof(active));
+    active_slot = CONFIG_SLOT_NONE;
+}
+
+void config_init(void) {
+    storage_init();
+
+    /*
+     * A device that has never been written to has an erased region, whose first
+     * word is 0xFFFFFFFF and so fails the magic check -- the fresh-device path
+     * and the corrupt-flash path are deliberately the same path. A bad
+     * directory means "boot slot 0" rather than a refusal to boot; losing which
+     * profile was selected is recoverable, not booting is not.
+     */
+    storage_dir_t dir;
+    uint8_t boot = storage_read_dir(&dir) ? dir.boot_slot : 0;
+
+    /* Peeked and validated before it is copied: storage.c checks the container,
+     * which leaves "intact but nonsense" as a way to boot into a config nothing
+     * can act on. A slot that fails either check is treated exactly like an
+     * empty one -- the compiled defaults, which always work. */
+    const detent_config_t *cfg = storage_slot_peek(boot);
+    if (cfg && config_validate(cfg, NULL)) {
+        memcpy(&active, cfg, sizeof(active));
+        active_slot = boot;
+        return;
+    }
+    load_defaults();
 }
 
 const detent_config_t *config_active(void) {
     return &active;
+}
+
+/* --- Mutation ------------------------------------------------------------- */
+
+detent_config_t *config_mutable(void) {
+    return &active;
+}
+
+void config_changed(void) {
+    /* The header describes the buffer, not whatever wrote into it: a console
+     * edit or a partial protocol write must never leave the active config
+     * claiming a version it is not. This is also what makes `save` after any
+     * edit produce a well-formed blob. */
+    active.magic = CONFIG_MAGIC;
+    active.version = CONFIG_VERSION;
+    active.size = sizeof(active);
+
+    actions_config_changed();
+}
+
+void config_defaults(void) {
+    load_defaults();
+    config_changed();
+}
+
+/* --- Validation ----------------------------------------------------------- */
+
+/*
+ * Rejects, never sanitizes. Three reasons, in the order they matter:
+ *
+ *   - A clamp breaks byte-identical write-then-read, which is the property the
+ *     desktop app gets built on. A configurator that cannot trust what it reads
+ *     back has to model the firmware's clamping rules to stay in sync, and it
+ *     will get them wrong.
+ *   - The one entity that can fix a bad config is on the other end of a
+ *     synchronous request, right now. Telling it is strictly better than
+ *     guessing on its behalf.
+ *   - A fault code plus an offset points at the cell that is wrong. A silently
+ *     clamped value points at nothing.
+ *
+ * Note that almost none of this is a memory-safety check -- midi.c clamps its
+ * arguments, actions.c ignores an out-of-range macro slot and an unknown action
+ * type, and the player ends on an op it does not recognize. This is about
+ * refusing a config that would quietly do nothing, or the wrong thing, which is
+ * harder to debug from the other side of a USB cable than an error frame.
+ */
+
+static bool fault(config_fault_t *out, uint16_t code, size_t offset) {
+    if (out) {
+        out->code = code;
+        out->offset = (uint16_t)offset;
+    }
+    return false;
+}
+
+/* One binding cell. `off` is its offset within the config, for the fault. */
+static bool validate_action(const action_t *a, size_t off, config_fault_t *f) {
+    switch (a->type) {
+    case ACTION_NONE:
+        /* arg8 and arg16 are don't-care: a cleared cell is inert whatever
+         * else is in it. */
+        return true;
+    case ACTION_KEY:
+        /* The one check here that prevents *wrong* behavior rather than dead
+         * behavior: actions.c casts arg16 to uint8_t, so keycode 0x11E would
+         * silently become 0x1E and type a different character. arg8 needs no
+         * check -- all eight bits are valid HID modifiers. */
+        return a->arg16 <= 0xFFu || fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    case ACTION_CONSUMER:
+        return true; /* any 16-bit usage is legal */
+    case ACTION_MACRO:
+        return a->arg8 < MACRO_SLOTS || fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    case ACTION_MIDI_NOTE:
+        return (a->arg16 <= 127u && a->arg8 <= 127u) ||
+               fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    case ACTION_MIDI_CC:
+        /* arg16 is a value when the cell is held and a step size when it is on a
+         * detent; 0..127 is the honest bound for both. */
+        return (a->arg8 <= 127u && a->arg16 <= 127u) ||
+               fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    case ACTION_MODE:
+        return (a->arg8 < MODE_COUNT || a->arg8 == MODE_CYCLE) ||
+               fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    default:
+        /*
+         * Deliberately stricter than actions.c, which tolerates an unknown type
+         * on purpose so a flash image written by a newer build degrades to
+         * "that key does nothing" instead of misbehaving. Here the writer was
+         * just told this firmware's CONFIG_VERSION in the handshake it had to
+         * send first, so a type we do not know is its bug, not a time traveler.
+         */
+        return fault(f, CONFIG_FAULT_ACTION_TYPE, off);
+    }
+}
+
+static bool validate_step(const macro_step_t *s, size_t off, config_fault_t *f) {
+    switch (s->op) {
+    case MACRO_END:
+    case MACRO_CONSUMER:
+        return true;
+    case MACRO_PRESS:
+    case MACRO_RELEASE:
+    case MACRO_TAP:
+        return s->arg16 <= 0xFFu || fault(f, CONFIG_FAULT_MACRO_ARG, off); /* truncation, as above */
+    case MACRO_DELAY:
+        return s->arg16 <= CONFIG_MACRO_DELAY_MAX_MS ||
+               fault(f, CONFIG_FAULT_MACRO_ARG, off);
+    default:
+        return fault(f, CONFIG_FAULT_MACRO_OP, off);
+    }
+}
+
+bool config_validate(const detent_config_t *cfg, config_fault_t *f) {
+    if (f) {
+        *f = (config_fault_t){ .code = CONFIG_FAULT_NONE };
+    }
+
+    if (cfg->magic != CONFIG_MAGIC) {
+        return fault(f, CONFIG_FAULT_HEADER, offsetof(detent_config_t, magic));
+    }
+    if (cfg->version != CONFIG_VERSION) {
+        return fault(f, CONFIG_FAULT_HEADER, offsetof(detent_config_t, version));
+    }
+    if (cfg->size != sizeof(*cfg)) {
+        return fault(f, CONFIG_FAULT_HEADER, offsetof(detent_config_t, size));
+    }
+
+    for (uint8_t m = 0; m < MODE_COUNT; m++) {
+        for (uint8_t i = 0; i < CONFIG_KEYS; i++) {
+            if (!validate_action(&cfg->key[m][i],
+                                 (size_t)((const uint8_t *)&cfg->key[m][i] -
+                                          (const uint8_t *)cfg), f)) {
+                return false;
+            }
+        }
+        for (uint8_t i = 0; i < ENC_COUNT; i++) {
+            const action_t *enc[] = { &cfg->enc_cw[m][i], &cfg->enc_ccw[m][i],
+                                      &cfg->enc_sw[m][i] };
+            for (uint8_t k = 0; k < 3; k++) {
+                if (!validate_action(enc[k],
+                                     (size_t)((const uint8_t *)enc[k] -
+                                              (const uint8_t *)cfg), f)) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    if (cfg->default_mode >= MODE_COUNT) {
+        return fault(f, CONFIG_FAULT_SETTING, offsetof(detent_config_t, default_mode));
+    }
+    if (cfg->midi_channel > 15u) {
+        return fault(f, CONFIG_FAULT_SETTING, offsetof(detent_config_t, midi_channel));
+    }
+    if (cfg->midi_velocity > 127u) {
+        return fault(f, CONFIG_FAULT_SETTING, offsetof(detent_config_t, midi_velocity));
+    }
+    if (cfg->midi_cc_relative > 1u) {
+        return fault(f, CONFIG_FAULT_SETTING, offsetof(detent_config_t, midi_cc_relative));
+    }
+
+    /*
+     * The growth plan in config.h is "append into reserved, which is zeroed, so
+     * an old image reads a new field as off". That only holds if nothing ever
+     * writes garbage there. Enforcing it now, while no build has ever put a
+     * non-zero byte in it, is the one moment this costs nothing.
+     */
+    for (size_t i = 0; i < sizeof(cfg->reserved); i++) {
+        if (cfg->reserved[i] != 0) {
+            return fault(f, CONFIG_FAULT_RESERVED,
+                         offsetof(detent_config_t, reserved) + i);
+        }
+    }
+
+    /*
+     * Every step, including the tail past MACRO_END, which the player never
+     * reaches. Validating it makes an accepted config canonical -- so a host
+     * that reads, edits one step and writes back cannot smuggle junk into the
+     * dead space, and a future format that gives those bytes a meaning does not
+     * inherit a field of garbage. Nothing in the wild fails this: static
+     * initialization zeroes the tail, and so does erased flash.
+     */
+    for (uint8_t s = 0; s < MACRO_SLOTS; s++) {
+        for (uint8_t n = 0; n < MACRO_STEPS; n++) {
+            if (!validate_step(&cfg->macro[s][n],
+                               (size_t)((const uint8_t *)&cfg->macro[s][n] -
+                                        (const uint8_t *)cfg), f)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+/* --- Profile slots -------------------------------------------------------- */
+
+/*
+ * Deliberately does not validate. Every path that can write `active` has
+ * already done so -- the console's parsers range-check each field, the protocol
+ * validates before it applies, and a load validates before it copies -- so a
+ * check here could only ever fire on a firmware bug, and turning a firmware bug
+ * into a mute "failed" at the console is worse than writing the bytes.
+ */
+bool config_save(uint8_t slot) {
+    if (slot >= STORAGE_SLOTS) {
+        return false;
+    }
+    if (!storage_write_slot(slot, &active)) {
+        return false;
+    }
+    active_slot = slot;
+    return true;
+}
+
+bool config_load(uint8_t slot) {
+    if (slot >= STORAGE_SLOTS) {
+        return false;
+    }
+    /* Both checks happen before a byte is copied, so a rejected slot leaves
+     * `active` exactly as it was -- which is what makes a `load` of an empty or
+     * corrupt slot a no-op rather than a wipe. */
+    const detent_config_t *cfg = storage_slot_peek(slot);
+    if (!cfg || !config_validate(cfg, NULL)) {
+        return false;
+    }
+    memcpy(&active, cfg, sizeof(active));
+    active_slot = slot;
+    config_changed();
+    return true;
+}
+
+bool config_use(uint8_t slot) {
+    if (!config_load(slot)) {
+        return false;
+    }
+    return storage_set_boot_slot(slot);
+}
+
+uint8_t config_slot(void) {
+    return active_slot;
 }
