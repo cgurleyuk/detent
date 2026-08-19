@@ -14,6 +14,7 @@
     MODE_COUNT,
     MODE_CYCLE,
   } from "../proto/constants";
+  import KeyPicker from "./KeyPicker.svelte";
   import { getCell, inputName, type Cell, type Table } from "../config/cells";
   import { GrammarError, formatAction, parseActionText } from "../config/grammar";
   import { validateAction } from "../config/validate";
@@ -119,17 +120,18 @@
   </label>
 
   {#if cell.type === ACTION.KEY}
-    <label class="field">
-      <span>keycode</span>
-      <input
-        type="number"
-        min="0"
-        max="255"
-        value={cell.arg16}
-        onchange={(e) => setArg("arg16", e.currentTarget.valueAsNumber)}
+    <div class="field">
+      <span>key</span>
+      <KeyPicker
+        usage={cell.arg16}
+        mods={cell.arg8}
+        onpick={(usage, mods) => apply({ ...cell, arg16: usage, arg8: mods ?? cell.arg8 })}
       />
-      <small>HID usage, 0–255. 0x04 is “a”, 0x1e is “1”.</small>
-    </label>
+      <small>
+        Pick it, or press <strong>Capture</strong> and then the key itself — that
+        fills in the modifiers too. The number beside it is the raw HID usage.
+      </small>
+    </div>
     <fieldset class="mods">
       <legend>modifiers</legend>
       {#each [["ctrl", 0x01], ["shift", 0x02], ["alt", 0x04], ["gui", 0x08]] as [name, bit] (name)}
@@ -148,17 +150,18 @@
       <small>Left-hand modifiers. The right-hand ones are the high nibble.</small>
     </fieldset>
   {:else if cell.type === ACTION.CONSUMER}
-    <label class="field">
-      <span>usage</span>
-      <input
-        type="number"
-        min="0"
-        max="65535"
-        value={cell.arg16}
-        onchange={(e) => setArg("arg16", e.currentTarget.valueAsNumber)}
+    <div class="field">
+      <span>media key</span>
+      <KeyPicker
+        page="consumer"
+        usage={cell.arg16}
+        onpick={(usage) => apply({ ...cell, arg16: usage })}
       />
-      <small>Consumer page usage. 0xe9 volume up, 0xea down, 0xe2 mute, 0xb5 next.</small>
-    </label>
+      <small>
+        A consumer-page usage — the keys a keyboard has above the number row.
+        Any 16-bit value is legal, so anything not listed goes in by number.
+      </small>
+    </div>
   {:else if cell.type === ACTION.MACRO}
     <label class="field">
       <span>slot</span>

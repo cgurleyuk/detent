@@ -1,4 +1,12 @@
 <script lang="ts">
+  /**
+   * Three panes, left to right: where you are, the board, and what you are
+   * editing.
+   *
+   * The board sits in the middle and stays there whichever section is open, so
+   * an input is always in the same place on screen and clicking one always
+   * means the same thing. Sections swap the right-hand pane only.
+   */
   import Backup from "./ui/Backup.svelte";
   import BindingEditor from "./ui/BindingEditor.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
@@ -6,17 +14,33 @@
   import MacroEditor from "./ui/MacroEditor.svelte";
   import SlotManager from "./ui/SlotManager.svelte";
   import WriteBar from "./ui/WriteBar.svelte";
+  import { MODE_COUNT } from "./proto/constants";
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
 
-  type Tab = "bindings" | "macros" | "slots" | "backup";
-  let tab = $state<Tab>("bindings");
+  type Section = "bindings" | "macros" | "slots" | "backup";
+  const sections: { id: Section; label: string; hint: string }[] = [
+    { id: "bindings", label: "Bindings", hint: "what each input does" },
+    { id: "macros", label: "Macros", hint: "the sixteen macro slots" },
+    { id: "slots", label: "Slots", hint: "the four flash profiles" },
+    { id: "backup", label: "Backup", hint: "save and restore a config file" },
+  ];
+
+  let section = $state<Section>("bindings");
 
   /** Which input the editor is showing. Null until something is picked. */
   let selected = $state<{ table: Table; index: number } | null>(null);
 
+  /** Which macro the Macros section is editing. It lives here rather than
+   *  inside MacroEditor because the board pane marks the keys bound to it. */
+  let macroSlot = $state(0);
+
+  const modes = Array.from({ length: MODE_COUNT }, (_, m) => m);
+
+  /** Clicking an input means "work on this input", whatever section is open. */
   function pick(table: Table, index: number): void {
     selected = { table, index };
+    section = "bindings";
   }
 
   // A cell the board objected to, so the grid can mark it. `locate()` turned
@@ -35,56 +59,80 @@
 
   $effect(() => {
     // A rejection is more useful with the offending cell already open, and on
-    // the tab that shows it.
+    // the section that shows it.
     const where = session.fault?.where;
     if (where?.kind === "binding" && where.table !== undefined && where.index !== undefined) {
-      tab = "bindings";
+      section = "bindings";
       selected = { table: where.table, index: where.index };
       session.viewMode = where.mode ?? session.viewMode;
     } else if (where?.kind === "macro") {
-      tab = "macros";
+      section = "macros";
     }
   });
 </script>
 
 <DeviceBar />
 
-<main>
-  {#if session.status === "connected"}
-    <nav class="tabs">
-      <button class:active={tab === "bindings"} onclick={() => (tab = "bindings")}>
-        Bindings
-      </button>
-      <button class:active={tab === "macros"} onclick={() => (tab = "macros")}>Macros</button>
-      <button class:active={tab === "slots"} onclick={() => (tab = "slots")}>Slots</button>
-      <button class:active={tab === "backup"} onclick={() => (tab = "backup")}>Backup</button>
+{#if session.status === "connected"}
+  <main class="app">
+    <nav class="rail">
+      <span class="cap">Sections</span>
+      {#each sections as s (s.id)}
+        <button class:active={section === s.id} onclick={() => (section = s.id)} title={s.hint}>
+          {s.label}
+        </button>
+      {/each}
+
+      <span class="cap layer">Layer</span>
+      {#each modes as m (m)}
+        <button
+          class:active={session.viewMode === m}
+          onclick={() => (session.viewMode = m)}
+          title={m === 0 ? "the HID layer" : "the MIDI layer"}
+        >
+          mode {m}
+          {#if session.info?.activeMode === m}
+            <span class="live" title="the layer the board is in right now">●</span>
+          {/if}
+        </button>
+      {/each}
     </nav>
 
-    {#if tab === "bindings"}
-      <div class="workspace">
-        <div class="board">
-          <Keypad onpick={pick} {selected} {faulted} />
-        </div>
+    <Keypad
+      onpick={pick}
+      {selected}
+      {faulted}
+      markMacro={section === "macros" ? macroSlot : null}
+    />
+
+    <div class="detail">
+      {#if section === "bindings"}
         {#if selected}
           <BindingEditor table={selected.table} index={selected.index} />
         {:else}
           <aside class="placeholder">
-            <p>Pick a key or an encoder action to change what it does.</p>
+            <h2>Nothing picked</h2>
+            <p>
+              Choose a key or an encoder action on the board to change what it
+              does in this layer.
+            </p>
           </aside>
         {/if}
-      </div>
-    {:else if tab === "macros"}
-      <MacroEditor />
-    {:else if tab === "slots"}
-      <SlotManager />
-    {:else}
-      <Backup />
-    {/if}
+      {:else if section === "macros"}
+        <MacroEditor bind:slot={macroSlot} />
+      {:else if section === "slots"}
+        <SlotManager />
+      {:else}
+        <Backup />
+      {/if}
+    </div>
 
     <div class="write">
       <WriteBar />
     </div>
-  {:else}
+  </main>
+{:else}
+  <main class="app empty-shell">
     <div class="empty">
       <h1>Configure your detent</h1>
       <p>
@@ -97,35 +145,77 @@
         </button> — it behaves exactly like the firmware, refusals included.
       </p>
     </div>
-  {/if}
-</main>
+  </main>
+{/if}
 
 <style>
-  main {
-    max-width: 1100px;
+  .app {
+    max-width: 1320px;
     margin: 0 auto;
-    padding: 0 16px 32px;
+    padding: 16px 16px 32px;
+
+    /*
+     * Rail, board, editor. The board's column is bounded at both ends so it
+     * keeps its shape -- it is a picture of a physical object, and letting it
+     * stretch with the window is what made everything look out of true.
+     */
+    display: grid;
+    grid-template-columns: 168px minmax(340px, 420px) minmax(380px, 1fr);
+    gap: 16px;
+    align-items: start;
   }
 
-  .tabs {
+  .empty-shell {
+    display: block;
+  }
+
+  .write {
+    grid-column: 1 / -1;
+  }
+
+  .rail {
     display: flex;
-    gap: 4px;
-    padding: 14px 0 12px;
+    flex-direction: column;
+    gap: 2px;
+    position: sticky;
+    top: 16px;
   }
 
-  .tabs button.active {
+  .cap {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    padding: 0 8px 6px;
+  }
+
+  .cap.layer {
+    padding-top: 18px;
+  }
+
+  .rail button {
+    text-align: left;
+    background: none;
+    border-color: transparent;
+    padding: 7px 10px;
+  }
+
+  .rail button:hover:not(:disabled) {
+    background: var(--panel);
+  }
+
+  .rail button.active {
     background: var(--accent-dim);
     border-color: var(--accent);
   }
 
-  .workspace {
-    display: flex;
-    gap: 20px;
-    align-items: flex-start;
+  .live {
+    color: var(--ok);
+    font-size: 9px;
+    vertical-align: middle;
   }
 
-  .board {
-    flex: 1;
+  .detail {
     min-width: 0;
   }
 
@@ -134,17 +224,43 @@
     border: 1px dashed var(--line);
     border-radius: var(--radius);
     padding: 16px;
-    min-width: 280px;
     color: var(--muted);
-    margin-top: 16px;
   }
 
-  .write {
-    margin-top: 12px;
+  .placeholder h2 {
+    margin: 0 0 4px;
+    font-size: 15px;
+    color: var(--text);
+  }
+
+  .placeholder p {
+    margin: 0;
+    font-size: 12px;
+    max-width: 40ch;
+  }
+
+  /* Narrow windows: the rail lies down and the two panes stack under it. */
+  @media (max-width: 1000px) {
+    .app {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .rail {
+      position: static;
+      flex-direction: row;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .cap,
+    .cap.layer {
+      padding: 0 4px 0 0;
+    }
   }
 
   .empty {
-    padding: 64px 8px;
+    padding: 48px 8px;
     max-width: 520px;
   }
 

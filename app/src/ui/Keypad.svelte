@@ -1,205 +1,358 @@
 <script lang="ts">
   /**
-   * The board, as it is bound in one layer: the 4x4 matrix and both encoders.
+   * The board itself, drawn where the parts actually are: the 4x4 matrix with
+   * both encoders above its two right-hand columns.
    *
-   * Read-only for now. The binding editor arrives next and hangs off `onpick`.
+   * This is the middle pane and it never moves, so a given key is always in the
+   * same place on screen. That is the whole point of it -- the editor to its
+   * right changes with the section, the board does not.
+   *
+   * Tiles carry a *short* summary, never the full `bind` spec. A spec is
+   * variable-length and a tile that grows to fit one stops being a picture of
+   * the board; the exact text lives in the tooltip, and in the editor.
    */
-  import { CONFIG_KEYS, ENC_COUNT, MATRIX_COLS, MODE_COUNT } from "../proto/constants";
-  import { getCell, inputName, type Table } from "../config/cells";
+  import {
+    ACTION,
+    CONFIG_KEYS,
+    ENC_COUNT,
+    MATRIX_COLS,
+    MODE_CYCLE,
+  } from "../proto/constants";
+  import { getCell, inputName, type Cell, type Table } from "../config/cells";
   import { formatAction } from "../config/grammar";
+  import { consumerName, keyLabel } from "../config/keynames";
   import { session } from "../state.svelte";
 
   interface Props {
-    /** Called when a cell is chosen. Absent means the grid is inert. */
+    /** Called when a cell is chosen. Absent means the board is inert. */
     onpick?: (table: Table, index: number) => void;
     /** The cell currently being edited, so it can be highlighted. */
     selected?: { table: Table; index: number } | null;
     /** A cell the device objected to, from an ERR_INVALID fault. */
     faulted?: { table: Table; mode: number; index: number } | null;
+    /** Mark every input bound to this macro slot. The Macros section sets it,
+     *  so the board answers "which key fires the one I am editing?". */
+    markMacro?: number | null;
   }
 
   // $props() is how a Svelte 5 component declares its inputs. Svelte 4's
   // `export let` still parses but means something different now.
-  let { onpick, selected = null, faulted = null }: Props = $props();
+  let { onpick, selected = null, faulted = null, markMacro = null }: Props = $props();
 
   const config = $derived(session.working);
   const mode = $derived(session.viewMode);
 
-  /** Every layer the config has, for the mode tabs. */
-  const modes = Array.from({ length: MODE_COUNT }, (_, m) => m);
+  const keys = Array.from({ length: CONFIG_KEYS }, (_, i) => i);
   const encoders = Array.from({ length: ENC_COUNT }, (_, e) => e);
-  const encoderTables: { table: Table; label: string }[] = [
-    { table: "cw", label: "turn right" },
-    { table: "ccw", label: "turn left" },
-    { table: "sw", label: "press" },
+  const encoderTables: { table: Table; glyph: string; label: string }[] = [
+    { table: "ccw", glyph: "↺", label: "turn left" },
+    { table: "sw", glyph: "●", label: "press" },
+    { table: "cw", glyph: "↻", label: "turn right" },
   ];
 
-  function spec(table: Table, index: number): string {
-    return config ? formatAction(getCell(config, table, mode, index)) : "";
+  /** A tile's two short lines: what kind of thing it is, and what it is. */
+  function summary(cell: Cell): { kind: string; detail: string; family: string } {
+    switch (cell.type) {
+      case ACTION.KEY:
+        return { kind: "key", detail: keyLabel(cell.arg16, cell.arg8), family: "hid" };
+      case ACTION.CONSUMER:
+        return { kind: "media", detail: consumerName(cell.arg16), family: "hid" };
+      case ACTION.MACRO:
+        return { kind: "macro", detail: `#${cell.arg8}`, family: "macro" };
+      case ACTION.MIDI_NOTE:
+        return { kind: "note", detail: String(cell.arg16), family: "midi" };
+      case ACTION.MIDI_CC:
+        return { kind: "cc", detail: String(cell.arg8), family: "midi" };
+      case ACTION.MODE:
+        return {
+          kind: "layer",
+          detail: cell.arg8 === MODE_CYCLE ? "next" : String(cell.arg8),
+          family: "layer",
+        };
+      default:
+        return { kind: "", detail: "—", family: "none" };
+    }
+  }
+
+  function cellAt(table: Table, index: number): Cell {
+    return config
+      ? getCell(config, table, mode, index)
+      : { type: ACTION.NONE, arg8: 0, arg16: 0 };
   }
 
   function isFaulted(table: Table, index: number): boolean {
     return faulted?.table === table && faulted.mode === mode && faulted.index === index;
   }
+
+  /** Bound to the macro the Macros section is editing. */
+  function isMarked(cell: Cell): boolean {
+    return markMacro !== null && cell.type === ACTION.MACRO && cell.arg8 === markMacro;
+  }
+
+  /** The full spec, for the tooltip -- the tile itself stays short. */
+  function tip(table: Table, index: number): string {
+    return `${inputName(table, index)} — ${formatAction(cellAt(table, index))}`;
+  }
 </script>
 
-{#if config}
-  <section>
-    <nav class="modes">
-      {#each modes as m (m)}
-        <button
-          class:active={mode === m}
-          onclick={() => (session.viewMode = m)}
-          title={m === 0 ? "the HID layer" : "the MIDI layer"}
-        >
-          mode {m}
-          {#if session.info?.activeMode === m}
-            <span class="live" title="the layer the board is in right now">●</span>
-          {/if}
-        </button>
-      {/each}
-      <span class="hint">
-        Showing what each input does in this layer. The board is in mode
-        {session.info?.activeMode ?? "?"}.
-      </span>
-    </nav>
+<section class="pane">
+  <header>
+    <h2>The board</h2>
+    <p class="hint">
+      Showing <strong>mode {mode}</strong>
+      {#if session.info != null && session.info.activeMode !== mode}
+        · the board is running mode {session.info.activeMode}
+      {:else if session.info != null}
+        · the layer it is running
+      {/if}
+    </p>
+  </header>
 
-    <div class="grid" style="--cols: {MATRIX_COLS}">
-      {#each Array.from({ length: CONFIG_KEYS }, (_, i) => i) as i (i)}
-        <button
-          class="cell key"
-          class:selected={selected?.table === "key" && selected.index === i}
-          class:faulted={isFaulted("key", i)}
-          class:inert={!onpick}
-          disabled={!onpick}
-          onclick={() => onpick?.("key", i)}
-        >
-          <span class="name">{inputName("key", i)}</span>
-          <span class="spec mono">{spec("key", i)}</span>
-        </button>
-      {/each}
-    </div>
+  {#if config}
+    <div class="device" style="--cols: {MATRIX_COLS}">
+      <!-- Above the two right-hand columns, which is where they sit on the PCB. -->
+      <div class="encoders">
+        {#each encoders as e (e)}
+          <div class="encoder">
+            <span class="cap">enc {e}</span>
+            <div class="knob">
+              {#each encoderTables as { table, glyph, label } (table)}
+                {@const cell = cellAt(table, e)}
+                {@const s = summary(cell)}
+                <button
+                  class="tile detent {s.family}"
+                  class:selected={selected?.table === table && selected.index === e}
+                  class:faulted={isFaulted(table, e)}
+                  class:marked={isMarked(cell)}
+                  disabled={!onpick}
+                  title="{label} — {tip(table, e)}"
+                  onclick={() => onpick?.(table, e)}
+                >
+                  <span class="glyph">{glyph}</span>
+                  <span class="detail">{s.detail}</span>
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/each}
+      </div>
 
-    <div class="encoders">
-      {#each encoders as e (e)}
-        <div class="encoder">
-          <h3>encoder {e}</h3>
-          {#each encoderTables as { table, label } (table)}
-            <button
-              class="cell enc"
-              class:selected={selected?.table === table && selected.index === e}
-              class:faulted={isFaulted(table, e)}
-              class:inert={!onpick}
-              disabled={!onpick}
-              onclick={() => onpick?.(table, e)}
-            >
-              <span class="name">{label}</span>
-              <span class="spec mono">{spec(table, e)}</span>
-            </button>
-          {/each}
-        </div>
-      {/each}
+      <div class="matrix">
+        {#each keys as i (i)}
+          {@const cell = cellAt("key", i)}
+          {@const s = summary(cell)}
+          <button
+            class="tile key {s.family}"
+            class:selected={selected?.table === "key" && selected.index === i}
+            class:faulted={isFaulted("key", i)}
+            class:marked={isMarked(cell)}
+            disabled={!onpick}
+            title={tip("key", i)}
+            onclick={() => onpick?.("key", i)}
+          >
+            <span class="ref mono">{inputName("key", i)}</span>
+            <span class="kind">{s.kind}</span>
+            <span class="detail">{s.detail}</span>
+          </button>
+        {/each}
+      </div>
     </div>
-  </section>
-{/if}
+  {/if}
+</section>
 
 <style>
-  section {
+  .pane {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
     padding: 16px;
   }
 
-  .modes {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-
-  .modes button.active {
-    background: var(--accent-dim);
-    border-color: var(--accent);
-  }
-
-  .live {
-    color: var(--ok);
-    font-size: 10px;
-    vertical-align: middle;
+  h2 {
+    margin: 0 0 4px;
+    font-size: 15px;
   }
 
   .hint {
+    margin: 0 0 16px;
+    font-size: 12px;
     color: var(--muted);
-    font-size: 12px;
-    margin-left: 8px;
   }
 
-  .grid {
-    display: grid;
-    grid-template-columns: repeat(var(--cols), minmax(120px, 1fr));
-    gap: 8px;
-    max-width: 720px;
-  }
-
-  .encoders {
-    display: flex;
-    gap: 24px;
-    margin-top: 24px;
-  }
-
-  .encoder h3 {
-    margin: 0 0 8px;
-    font-size: 12px;
+  .hint strong {
+    color: var(--text);
     font-weight: 600;
-    color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
+  }
+
+  .device {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  /*
+   * The encoder strip and the matrix are two grids of the same geometry --
+   * same column count, same gap, same width -- so column 3 of one lands
+   * exactly over column 3 of the other. Placing the encoders as items inside
+   * a single grid would work too, but then the sixteen keys auto-place into
+   * whatever of the top row is left over, which is not where they are.
+   */
+  .encoders,
+  .matrix {
+    display: grid;
+    grid-template-columns: repeat(var(--cols), 1fr);
+    gap: 8px;
+  }
+
+  .encoders > .encoder:first-child {
+    grid-column: 3;
   }
 
   .encoder {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    min-width: 200px;
+    gap: 4px;
   }
 
-  .cell {
+  .cap {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+
+  /*
+   * The three things one encoder can do, stacked. Side by side they were a
+   * third of a key's width each, which is not enough for a name -- and a name
+   * is the whole point of the tile.
+   */
+  .knob {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 10px;
-    background: var(--panel);
-    text-align: left;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg);
   }
 
-  .cell.key {
-    aspect-ratio: 1.4;
+  /* Every input on the board is one of these, so they read as one family. */
+  .tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
     justify-content: center;
+    gap: 2px;
+    padding: 6px 4px;
+    background: var(--panel-raised);
+    border: 1px solid var(--line);
+    text-align: center;
+    overflow: hidden;
   }
 
-  .cell.inert {
+  .tile:disabled {
     opacity: 1;
     cursor: default;
   }
 
-  .cell.selected {
-    border-color: var(--accent);
+  .tile.key {
+    aspect-ratio: 1;
+    border-radius: 8px;
+    position: relative;
+  }
+
+  .tile.detent {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    border-radius: 4px;
+    border-color: transparent;
+    background: none;
+    padding: 3px 4px;
+    gap: 4px;
+  }
+
+  .tile.detent:hover:not(:disabled) {
     background: var(--panel-raised);
   }
 
-  .cell.faulted {
-    border-color: var(--error);
-    background: color-mix(in srgb, var(--error) 18%, var(--panel));
-  }
-
-  .name {
-    font-size: 11px;
+  .ref {
+    position: absolute;
+    top: 5px;
+    left: 6px;
+    font-size: 9px;
     color: var(--muted);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.02em;
   }
 
-  .spec {
+  .glyph {
     font-size: 12px;
-    white-space: pre;
+    line-height: 1;
+    flex: none;
+    width: 1em;
+    color: var(--muted);
+  }
+
+  .kind {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+
+  /* Names are longer than the hex they replaced, so a tile gets two lines
+     before it gives up and clips. The exact spec is in the tooltip. */
+  .detail {
+    font-size: 12px;
+    line-height: 1.2;
+    max-width: 100%;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+  }
+
+  .tile.detent .detail {
+    font-size: 10px;
+    line-height: 1.15;
+    color: var(--text);
+  }
+
+  /* What kind of thing a tile does, at a glance. */
+  .tile.hid .kind {
+    color: var(--accent);
+  }
+  .tile.macro .kind {
+    color: var(--warn);
+  }
+  .tile.midi .kind {
+    color: var(--ok);
+  }
+  .tile.layer .kind {
+    color: var(--accent-alt);
+  }
+  .tile.none .detail {
+    color: var(--muted);
+  }
+
+  .tile.selected {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+
+  .tile.detent.selected {
+    background: var(--accent-dim);
+  }
+
+  .tile.marked {
+    border-color: var(--warn);
+  }
+
+  .tile.faulted {
+    border-color: var(--error);
+    background: color-mix(in srgb, var(--error) 22%, var(--panel-raised));
   }
 </style>

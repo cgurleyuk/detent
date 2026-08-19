@@ -8,11 +8,18 @@
    * this only edits the working copy.
    */
   import { MACRO_DELAY_MAX_MS, MACRO_OP, MACRO_SLOTS, MACRO_STEPS } from "../proto/constants";
+  import KeyPicker from "./KeyPicker.svelte";
   import { macroLength, readMacro, type Cell } from "../config/cells";
   import { validateStep } from "../config/validate";
   import { session } from "../state.svelte";
 
-  let slot = $state(0);
+  interface Props {
+    /** Which slot is open. Bindable because App owns it -- the board pane
+     *  marks the keys bound to this macro, so it has to know which one. */
+    slot?: number;
+  }
+
+  let { slot = $bindable(0) }: Props = $props();
 
   const config = $derived(session.working);
   const steps = $derived.by((): Cell[] => (config ? readMacro(config, slot) : []));
@@ -101,23 +108,26 @@
   <header>
     <h2>Macros</h2>
     <p class="muted">
-      {MACRO_SLOTS} slots of up to {MACRO_STEPS} steps. Bind a key to a macro on the
-      Bindings tab to fire one.
+      {MACRO_SLOTS} slots of up to {MACRO_STEPS} steps. Any input bound to the open
+      slot is outlined on the board; pick one there to change what it fires.
     </p>
   </header>
 
   <div class="layout">
+    <!-- A row of chips rather than a column: this pane is beside the board, and
+         a 16-tall list would set the height of the whole page. -->
     <nav class="slots">
       {#each Array.from({ length: MACRO_SLOTS }, (_, i) => i) as i (i)}
-        <button class:active={slot === i} onclick={() => (slot = i)}>
+        <button
+          class:active={slot === i}
+          class:used={(lengths[i] ?? 0) > 0}
+          onclick={() => (slot = i)}
+          title={lengths[i]
+            ? `${lengths[i]} step${lengths[i] === 1 ? "" : "s"}`
+            : "empty"}
+        >
           <span class="mono">{i}</span>
-          <span class="len">
-            {#if lengths[i]}
-              {lengths[i]} step{lengths[i] === 1 ? "" : "s"}
-            {:else}
-              <em>empty</em>
-            {/if}
-          </span>
+          <span class="len">{lengths[i] || ""}</span>
         </button>
       {/each}
     </nav>
@@ -144,16 +154,13 @@
             </select>
 
             {#if usesKeycode(step.type)}
-              <label>
-                key
-                <input
-                  type="number"
-                  min="0"
-                  max="255"
-                  value={step.arg16}
-                  onchange={(e) => setArg(i, "arg16", e.currentTarget.valueAsNumber)}
-                />
-              </label>
+              <KeyPicker
+                compact
+                usage={step.arg16}
+                mods={step.arg8}
+                onpick={(usage, mods) =>
+                  replace(i, { ...step, arg16: usage, arg8: mods ?? step.arg8 })}
+              />
               <span class="mods">
                 {#each [["ctrl", 0x01], ["shift", 0x02], ["alt", 0x04], ["gui", 0x08]] as [name, bit] (name)}
                   <label class="mod" title={name as string}>
@@ -180,16 +187,12 @@
               </label>
               <small class="muted">max {MACRO_DELAY_MAX_MS} ms</small>
             {:else if step.type === MACRO_OP.CONSUMER}
-              <label>
-                usage
-                <input
-                  type="number"
-                  min="0"
-                  max="65535"
-                  value={step.arg16}
-                  onchange={(e) => setArg(i, "arg16", e.currentTarget.valueAsNumber)}
-                />
-              </label>
+              <KeyPicker
+                compact
+                page="consumer"
+                usage={step.arg16}
+                onpick={(usage) => replace(i, { ...step, arg16: usage })}
+              />
             {/if}
 
             <span class="row-actions">
@@ -242,27 +245,30 @@
 
   .layout {
     display: flex;
-    gap: 20px;
-    align-items: flex-start;
+    flex-direction: column;
+    gap: 14px;
   }
 
   .slots {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 130px;
-    max-height: 460px;
-    overflow-y: auto;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+    gap: 4px;
   }
 
   .slots button {
     display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 5px 8px;
+    align-items: baseline;
+    justify-content: center;
+    gap: 4px;
+    padding: 4px 6px;
     font-size: 12px;
     background: none;
-    border-color: transparent;
+    border-color: var(--line);
+    color: var(--muted);
+  }
+
+  .slots button.used {
+    color: var(--text);
   }
 
   .slots button:hover {
@@ -272,18 +278,15 @@
   .slots button.active {
     background: var(--accent-dim);
     border-color: var(--accent);
+    color: var(--text);
   }
 
   .len {
-    color: var(--muted);
-  }
-
-  .slots button.active .len {
-    color: inherit;
+    font-size: 10px;
+    color: var(--warn);
   }
 
   .steps {
-    flex: 1;
     min-width: 0;
   }
 
@@ -299,7 +302,8 @@
   li {
     display: flex;
     align-items: center;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 8px;
     padding: 8px;
     background: var(--bg);
     border: 1px solid var(--line);

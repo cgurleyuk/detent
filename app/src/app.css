@@ -16,6 +16,9 @@
   --muted: #98a0b3;
   --accent: #6aa6ff;
   --accent-dim: #2a4d80;
+  /* A second accent, only so the board can tell a layer switch apart from the
+     four action families around it without reusing the error red. */
+  --accent-alt: #c08cff;
   --ok: #56c271;
   --warn: #e0a94a;
   --error: #e0605e;
