@@ -260,6 +260,41 @@ agree with each other, not that either agrees with the board. `npm test` is
   interrupts off. The client allows 1500 ms; confirm that is enough in practice
   and that nothing in the UI reads as hung during one
 
+Random waits in macros (config v3):
+
+Nothing here has run against hardware either. `./scripts/check.sh` is green --
+both presets build, `constants.json` matches the headers, and the app is 194
+assertions and zero type errors -- but every check below is one the mock cannot
+answer, starting with the migration itself.
+
+- **The migration.** Flash the new UF2 onto a board with saved slots. Every slot
+  fails its version check, so the board boots the compiled defaults and says so;
+  `slots` still lists them as present. Re-save what should survive, and confirm a
+  power-cycle brings back the re-saved config rather than the defaults
+- `detent_proto.py selftest --destructive` — the wire contract at 3288 bytes and
+  59 chunks per transfer, including the new "a random wait survived the round
+  trip" check. It rewrites the target slot and puts it back
+- **The feature itself:** in the app, build `tap a` / `wait 200 to 2000` /
+  `tap b` in a slot, bind a key to it, write to board. Firing it repeatedly must
+  give a visibly different gap each time, always inside the range. Twenty random
+  waits in one macro, timed twice by hand, must give two different totals
+- Clear the upper box and confirm the wait goes back to exact — the same key,
+  the same gap every time
+- Read the config back after writing one and diff it against what went out:
+  byte-identical, `arg16b` included
+- **The busy path through a long wait:** fire a macro with a two-second random
+  wait and, while it is in flight, hold a key and try to write. The board must
+  say it is busy; the console must keep echoing through the wait; `s` must show
+  the macro playing
+- Point the app at firmware that predates the bump, and `detent_proto.py hello`
+  at the new firmware from an old checkout. Both must refuse at the handshake,
+  naming the config version
+- Load a `.detent` backup saved before the bump: one sentence about the size,
+  nothing partially applied
+- The console's `d` still prints macro slot lengths correctly. It walks a typed
+  `cfg->macro[s][n]`, so the compiler moved its stride for it — unlike
+  `detent_proto.py`, which walked raw bytes with a literal 4 and had to be told
+
 ## Later (staged plan in roadmap.md)
 
 - Install picotool with libusb so `picotool load` / `reboot -f -u` work

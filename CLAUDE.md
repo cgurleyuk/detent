@@ -128,7 +128,12 @@ commit. The mechanical half of that is one command: regenerate
 `protocol/constants.json` (see below), which `check.sh` will otherwise fail on.
 `config_validate()` is the semantic layer under all of this: it *rejects* rather
 than clamps, because byte-identical write-then-read is what the desktop app will
-be built on.
+be built on. Two cell shapes live here and they are **not** the same width:
+`action_t` is 4 bytes, `macro_step_t` is 6. The extra `arg16b` belongs to
+`MACRO_DELAY` alone — non-zero makes the wait a random draw from
+`[arg16, arg16b]`, re-rolled every play — and must be zero on every other op,
+which `config_validate()` enforces so the field stays clean for whatever wants
+it next. Anything walking the macro pool by hand must use the step stride.
 
 `src/storage.c` is the only file that touches flash, and it is bytes only: no
 policy, no printing, no idea what a config means. `src/storage.h` is a second
@@ -201,8 +206,14 @@ buildable with no JavaScript toolchain.
   it shares `crc32.ts` and `validate.ts` with the client, so the contract test
   cannot catch either diverging from the firmware. Published CRC vectors and
   hand-transcribed fault offsets cover those; past that it takes hardware.
-- **The config stays bytes.** Held as the 2264 bytes the device sent and patched
+- **The config stays bytes.** Held as the 3288 bytes the device sent and patched
   in place, never rebuilt — same rule as `detent_proto.py`, same reason.
+- **`Cell` is a binding, `Step` is a macro step, and they have different
+  strides.** They were one type through config v2. A shared `CELL_SIZE` applied
+  to the macro pool drifts a step further out with every slot, and `locate()`
+  getting it wrong means an `ERR_INVALID` highlights the wrong cell. `Step`'s
+  `arg16b` is optional and absent means zero, matching `MS_TAP` and friends on
+  the firmware side.
 - **`$state.raw` for the config buffers, not `$state`.** Every edit copies,
   patches and reassigns; the reassignment is what the UI reacts to. In-place
   mutation would notify nothing.

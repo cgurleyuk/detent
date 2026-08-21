@@ -415,6 +415,73 @@ emits them), so live key highlighting is firmware work; and no verb reads a
 slot's payload without `LOAD`ing it over the live config, so slots show metadata
 only. Both are named as limits in the UI rather than worked around.
 
+## Random waits in macros (config v3)
+
+A `wait` step took one absolute number of milliseconds; it now takes a range and
+draws uniformly from it every time the step plays, so a macro's timing can look
+human instead of machine-stamped. Decisions, and why:
+
+- **The step cell grew rather than the range being squeezed into `arg8`.**
+  `macro_step_t` had exactly one spare byte, which could have carried a jitter of
+  0-255 ms on top of the base wait. That fits in the existing format and buys
+  nothing anyone asked for: "wait one to four seconds" does not fit in it, and
+  encoding the top as a fraction of the bottom buys the range back at the cost
+  of a bound that quantises under the user. `macro_step_t` is 6 bytes now and
+  both ends are exact. If the format has to break, it should break once and land
+  the honest encoding.
+- **`CONFIG_VERSION` 2 -> 3, and this is the first bump that costs anything.**
+  Step 5 recorded that v2 was the last free one. The bill: every saved slot is
+  invalidated and every `.detent` backup stops loading. What made it survivable
+  is that both clients already checked `config_version` in the HELLO handshake,
+  so a skew is a sentence rather than a corrupt write, and a slot that fails its
+  version check was already treated exactly like an empty one -- the board boots
+  the compiled defaults and says so.
+- **`offsetof(macro) == 216` did not move**, because the pool is last in the
+  struct and `macro_step_t` aligns to 2. Only `sizeof` changed, 2264 -> 3288, and
+  `PROTO_CHUNKS` with it, 41 -> 59. Everything downstream of that is computed:
+  the staging buffer, the sector buffer, the chunk count, `constants.json`.
+  Nothing needed hand-editing to follow the struct, which is the whole argument
+  for generating the wire constants.
+- **The range extends the existing `MACRO_DELAY`; there is no second opcode.**
+  A new op would have been the safer choice against firmware that predates it --
+  it would be rejected rather than silently ignored. The version bump makes that
+  moot: `config_validate()` checks the header before it reaches a step, so old
+  firmware refuses the whole config with a clearer fault than either alternative
+  would have produced. That left the simpler data model, where every macro
+  written before this field existed still means exactly what it meant.
+- **`arg16b == 0` is an exact wait, and a range must be strictly wider than
+  that.** Equal bounds would be a second spelling of "wait exactly N", and every
+  other op must leave the field zero. Both rules exist for the same reason the
+  dead space past `MACRO_END` is validated: an accepted config is canonical, so
+  a host that reads, edits one step and writes back cannot smuggle anything into
+  bytes it did not mean to touch, and the next field to want those bytes does not
+  inherit garbage.
+- **`pico_rand` rather than a hand-rolled PRNG.** The firmware had no randomness
+  at all. `get_rand_32()` is in the SDK already fetched under `.deps/`, seeds
+  itself from the ROSC and the board ID, and costs one line of CMake. It seeds
+  lazily on first call, so `actions_init()` calls it once and throws the result
+  away -- the tens of microseconds belong at boot, not inside a player trying to
+  hit a 1 ms report interval. The modulo bias over a span of at most 10001 values
+  is under one part in 400k, so there is no rejection sampling.
+- **The draw happens per play, not per macro.** It sits in the `MACRO_DELAY` arm
+  of `macro_tick()`, which is entered once per step, so firing the same key twice
+  does not wait the same twice. Nothing else in the player changed: `resume_at`
+  was already the only delay state, and the deadline gate still sits above the
+  `hid_idle()` gate, so a two-second random wait still lets the matrix scan and
+  the console drain.
+- **`Cell` and `Step` are separate types in the app now.** They were one 4-byte
+  shape shared by `action_t` and `macro_step_t`, and one `CELL_SIZE` addressed
+  both. A shared stride that is wrong for one of two regions drifts a little
+  further out with every slot, so the split is the point; `locate()` in
+  particular has to use the right one or an `ERR_INVALID` offset highlights the
+  wrong cell. `arg16b` is optional in TypeScript and absent means zero, which is
+  what `MS_TAP` and friends do on the firmware side.
+
+Costs, measured against the previous commit: +2768 bytes of flash (1024 of it
+the larger `const` default config, the rest `pico_rand`) and +2100 bytes of RAM
+(1024 the active config, 1024 the protocol staging buffer). The config is 3288
+of the 4080 bytes a slot's sector can hold.
+
 ## Next milestones
 
 The full staged plan is in `roadmap.md`, and every step of it has now landed in

@@ -143,7 +143,7 @@ Two things came before the UI and matter more than it:
   `detent_proto.py` was only partly self-checking: HELLO reports four scalars,
   and nothing on the wire reports a *field offset*, so a rearrangement inside
   `detent_config_t` that preserved `sizeof` would have passed the handshake and
-  then written 2264 bytes into the wrong places. A host C program now prints all
+  then written 3288 bytes into the wrong places. A host C program now prints all
   of it from the headers, `check.sh` fails on drift, and the Python client was
   ported onto it first to prove the mechanism before a second client depended on
   it.

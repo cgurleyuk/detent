@@ -286,11 +286,11 @@ serialization rules rather than convenience ones.
 - **Little-endian is assumed, not byte-swapped.** RP2040 is LE and so is every
   host this will talk to; the protocol inherits the assumption.
 - **The layout asserts are the test for the file.** There is no host test suite,
-  so `static_assert(sizeof(detent_config_t) == 2264)` plus the `offsetof`s are
+  so `static_assert(sizeof(detent_config_t) == 3288)` plus the `offsetof`s are
   what catch a field that silently moved.
 - **It must stay under 4096 bytes** — one RP2040 flash sector, so a save is a
   single erase + program with room for `storage_header_t`. Fixed-size macro slots
-  are what keep it there (2264 bytes today, with two binding layers).
+  are what keep it there (3288 bytes today, with two binding layers).
 - **Layout changes now cost a migration.** Version 2 (the mode dimension and the
   settings block) moved every offset after `key[]` and cost nothing, because
   nothing had ever been persisted. Step 5 has landed, so that window is closed:

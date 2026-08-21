@@ -7,7 +7,9 @@ The firmware is a composite USB device: CDC console, HID keyboard, USB-MIDI, and
 a second HID interface carrying a config protocol. Everything it does is
 described by one serializable config struct: per-input actions (keycode,
 consumer usage, macro, MIDI note, MIDI CC, or mode switch) in two binding
-layers, plus 16 macro slots. That config lives in flash, in four profile slots,
+layers, plus 16 macro slots of 32 steps — press, release, tap, media key, and a
+wait that can take a range and draw a fresh random delay from it every time the
+macro plays. That config lives in flash, in four profile slots,
 and can be edited and saved from the console *or* from the host over the
 protocol — the same struct is the flash image and the wire payload.
 `firmware/src/config.c` holds the compiled defaults a blank device falls back to.
@@ -291,7 +293,7 @@ be user-visible. Because the console can edit the config behind the app's back,
 every write is preceded by a single-frame CRC check of the live config, and a
 change made elsewhere is reported rather than silently overwritten.
 
-A backup is the raw 2264 bytes with nothing wrapped around them, which is why
+A backup is the raw 3288 bytes with nothing wrapped around them, which is why
 `detent_proto.py write <file> --apply` reads one with no conversion. There is
 also a *Show as console commands* export: every binding as a `bind` line in
 exactly the syntax the console accepts, useful for diffing two configs.

@@ -79,11 +79,11 @@ Two more things that changed, and that old examples get wrong:
 
 **Why `$state.raw` for the config.** Plain `$state` deep-proxies an object so
 that mutating a property triggers an update. That is the wrong model for a
-2264-byte payload held as raw bytes: patching a byte in place would not notify
+3288-byte payload held as raw bytes: patching a byte in place would not notify
 anything, and proxying every byte would be waste. So the two config buffers are
 `$state.raw`, and every edit copies, patches the copy and reassigns — the
 reassignment is what the UI reacts to. See `editCell` in `src/state.svelte.ts`.
-A 2264-byte copy costs microseconds, and in exchange `deviceCopy` can never be
+A 3288-byte copy costs microseconds, and in exchange `deviceCopy` can never be
 quietly mutated into agreeing with `working`, which is the bug that would break
 drift detection.
 
@@ -116,7 +116,7 @@ program that reads them with `sizeof` and `offsetof`. See `protocol/README.md`
 for why: a hand-copied field offset was the one mistake nothing on the wire could
 catch.
 
-**The config is bytes.** It is held as the 2264 bytes the device sent and patched
+**The config is bytes.** It is held as the 3288 bytes the device sent and patched
 in place, never parsed into an object and rebuilt, because a round trip has to be
 byte-identical and the surest way to keep it that way is to never rebuild the
 struct.
@@ -127,7 +127,7 @@ A local working copy, with an explicit write. Not auto-apply.
 
 Every `APPLY` runs the firmware's `config_changed()`, which by design drops every
 latched binding, stops the macro player and releases sounding notes — so applying
-on each keystroke would be user-visible, quite apart from costing a full 2264-byte
+on each keystroke would be user-visible, quite apart from costing a full 3288-byte
 read and write per cell. Explicit apply also matches the firmware's own
 atomic-commit design: nothing touches the live config before the `APPLY` verb, so
 every way a transfer can end badly costs nothing.
