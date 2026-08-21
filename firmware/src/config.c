@@ -277,16 +277,34 @@ static bool validate_action(const action_t *a, size_t off, config_fault_t *f) {
 }
 
 static bool validate_step(const macro_step_t *s, size_t off, config_fault_t *f) {
+    /*
+     * Only MACRO_DELAY reads arg16b, so every other op has to leave it zero --
+     * the same argument the dead-space sweep below makes, applied to a field
+     * instead of a cell. These two bytes have never held anything, and refusing
+     * junk now is what keeps them free for whatever wants them next. Checked
+     * per arm rather than up front so that an op we do not know is still
+     * reported as an op problem.
+     */
     switch (s->op) {
     case MACRO_END:
     case MACRO_CONSUMER:
-        return true;
+        return s->arg16b == 0 || fault(f, CONFIG_FAULT_MACRO_ARG, off);
     case MACRO_PRESS:
     case MACRO_RELEASE:
     case MACRO_TAP:
-        return s->arg16 <= 0xFFu || fault(f, CONFIG_FAULT_MACRO_ARG, off); /* truncation, as above */
+        return (s->arg16 <= 0xFFu && s->arg16b == 0) || /* truncation, as above */
+               fault(f, CONFIG_FAULT_MACRO_ARG, off);
     case MACRO_DELAY:
-        return s->arg16 <= CONFIG_MACRO_DELAY_MAX_MS ||
+        /*
+         * arg16b == 0 is an exact wait; anything else is the top of a random
+         * range and must be strictly above the bottom. Strictly, not merely
+         * above-or-equal, so a fixed wait has exactly one encoding -- an
+         * accepted config stays canonical, which is the property the whole
+         * read-edit-write-back round trip is built on.
+         */
+        return (s->arg16 <= CONFIG_MACRO_DELAY_MAX_MS &&
+                (s->arg16b == 0 || (s->arg16b > s->arg16 &&
+                                    s->arg16b <= CONFIG_MACRO_DELAY_MAX_MS))) ||
                fault(f, CONFIG_FAULT_MACRO_ARG, off);
     default:
         return fault(f, CONFIG_FAULT_MACRO_OP, off);

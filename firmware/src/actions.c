@@ -7,6 +7,7 @@
 #include "matrix.h"
 #include "midi.h"
 
+#include "pico/rand.h"
 #include "pico/time.h"
 
 /*
@@ -371,10 +372,26 @@ static void macro_tick(void) {
             player.step++;
         }
         break;
-    case MACRO_DELAY:
-        player.resume_at = make_timeout_time_ms(s->arg16);
+    case MACRO_DELAY: {
+        uint32_t ms = s->arg16;
+        /* Not merely `if (s->arg16b)`: config_validate() guarantees a non-zero
+         * upper bound is above the lower one, but the compiled defaults never
+         * go through it, and an inverted pair would underflow the span into a
+         * multi-hour wait. Same posture as the unknown-op arm below. */
+        if (s->arg16b > s->arg16) {
+            /*
+             * Uniform in [arg16, arg16b], drawn here rather than once per
+             * macro so that firing the same key twice does not wait the same
+             * twice. The modulo bias over a span of at most 10001 values is
+             * under one part in 400k, which nothing a human can time will see,
+             * so no rejection sampling.
+             */
+            ms += get_rand_32() % ((uint32_t)s->arg16b - s->arg16 + 1u);
+        }
+        player.resume_at = make_timeout_time_ms(ms);
         player.step++;
         break;
+    }
     case MACRO_CONSUMER:
         if (hid_consumer_tap(s->arg16)) {
             player.step++;
@@ -450,6 +467,11 @@ void actions_init(void) {
         last_sw[i] = encoder_switch((uint8_t)i);
         pending[i] = 0;
     }
+
+    /* pico_rand seeds itself from the ROSC on the first call, which is tens of
+     * microseconds. Spend them here rather than inside a playing macro, where
+     * the player is trying to hit a 1 ms report interval. */
+    (void)get_rand_32();
 }
 
 void actions_task(void) {

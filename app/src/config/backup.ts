@@ -68,7 +68,8 @@ export function parseBackup(bytes: Uint8Array): Uint8Array {
   if (bytes.length !== CONFIG_SIZE) {
     throw new RestoreError(
       `This file is ${bytes.length} bytes; a detent config is exactly ${CONFIG_SIZE}. ` +
-        `It is probably not a config backup.`,
+        `It is either not a config backup, or one saved before the macro step ` +
+        `format grew -- an older backup cannot be restored onto this firmware.`,
     );
   }
 

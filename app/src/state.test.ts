@@ -300,9 +300,9 @@ describe("macros", () => {
   it("edits a macro slot and writes it to the board", async () => {
     const { session } = await connected();
     const steps = [
-      { type: MACRO_OP.TAP, arg8: 0, arg16: 0x0b },
-      { type: MACRO_OP.DELAY, arg8: 0, arg16: 200 },
-      { type: MACRO_OP.TAP, arg8: 0x02, arg16: 0x0c },
+      { type: MACRO_OP.TAP, arg8: 0, arg16: 0x0b, arg16b: 0 },
+      { type: MACRO_OP.DELAY, arg8: 0, arg16: 200, arg16b: 0 },
+      { type: MACRO_OP.TAP, arg8: 0x02, arg16: 0x0c, arg16b: 0 },
     ];
     session.editMacro(7, steps);
     expect(session.dirty).toBe(true);
@@ -310,6 +310,57 @@ describe("macros", () => {
     expect(await session.writeToDevice()).toBe(true);
     await session.reload();
     expect(readMacro(session.working!, 7)).toEqual(steps);
+  });
+
+  it("round-trips a random wait through the device", async () => {
+    // The whole point of the v3 format: both ends of the range have to survive
+    // a write and a read back, byte for byte.
+    const { session } = await connected();
+    const steps = [
+      { type: MACRO_OP.TAP, arg8: 0, arg16: 0x0b, arg16b: 0 },
+      { type: MACRO_OP.DELAY, arg8: 0, arg16: 200, arg16b: 2000 },
+    ];
+    session.editMacro(6, steps);
+
+    expect(await session.writeToDevice()).toBe(true);
+    await session.reload();
+    expect(readMacro(session.working!, 6)).toEqual(steps);
+  });
+
+  it("rejects an upper bound that is not above the lower one", async () => {
+    // A fixed wait has exactly one encoding -- arg16b of 0 -- so an upper bound
+    // at or below the lower one is a rejection rather than a second spelling.
+    const { session } = await connected();
+    const broken = session.working!.slice();
+    setStep(broken, 2, 0, { type: MACRO_OP.DELAY, arg8: 0, arg16: 500, arg16b: 500 });
+    session.working = broken;
+
+    expect(await session.writeToDevice()).toBe(false);
+    expect(session.fault?.where).toMatchObject({ kind: "macro", slot: 2, step: 0 });
+    expect(session.fault?.text).toBe("macro argument");
+  });
+
+  it("rejects a range whose top is over the maximum", async () => {
+    const { session } = await connected();
+    const broken = session.working!.slice();
+    setStep(broken, 2, 0, { type: MACRO_OP.DELAY, arg8: 0, arg16: 500, arg16b: 60000 });
+    session.working = broken;
+
+    expect(await session.writeToDevice()).toBe(false);
+    expect(session.fault?.where).toMatchObject({ kind: "macro", slot: 2, step: 0 });
+  });
+
+  it("rejects a second argument on a step that has no use for one", async () => {
+    // arg16b belongs to MACRO_DELAY alone. Refusing it elsewhere is what keeps
+    // the field clean for whatever wants it next.
+    const { session } = await connected();
+    const broken = session.working!.slice();
+    setStep(broken, 3, 0, { type: MACRO_OP.TAP, arg8: 0, arg16: 0x04, arg16b: 1 });
+    session.working = broken;
+
+    expect(await session.writeToDevice()).toBe(false);
+    expect(session.fault?.where).toMatchObject({ kind: "macro", slot: 3, step: 0 });
+    expect(session.fault?.text).toBe("macro argument");
   });
 
   it("shortening a macro leaves no trace of the longer one", async () => {

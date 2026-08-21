@@ -171,6 +171,62 @@ describe("validateConfig", () => {
     expect(validateConfig(ok)).toBeNull();
   });
 
+  it("accepts a random wait and bounds both of its ends", () => {
+    const ok = good();
+    setStep(ok, 1, 0, { type: MACRO_OP.DELAY, arg8: 0, arg16: 200, arg16b: 2000 });
+    expect(validateConfig(ok)).toBeNull();
+
+    const overMax = good();
+    setStep(overMax, 1, 0, {
+      type: MACRO_OP.DELAY,
+      arg8: 0,
+      arg16: 200,
+      arg16b: MACRO_DELAY_MAX_MS + 1,
+    });
+    expect(validateConfig(overMax)).toEqual({
+      code: FAULT.MACRO_ARG,
+      offset: macroOffset(1, 0),
+    });
+  });
+
+  it("refuses an upper bound that is not strictly above the lower one", () => {
+    // A fixed wait has exactly one encoding: arg16b of 0. Equal bounds would be
+    // a second spelling of the same thing, and an accepted config is canonical.
+    for (const arg16b of [200, 199]) {
+      const config = good();
+      setStep(config, 1, 0, { type: MACRO_OP.DELAY, arg8: 0, arg16: 200, arg16b });
+      expect(validateConfig(config)).toEqual({
+        code: FAULT.MACRO_ARG,
+        offset: macroOffset(1, 0),
+      });
+    }
+  });
+
+  it("refuses a second argument on an op that has no use for one", () => {
+    // Only MACRO_DELAY reads arg16b. Keeping it zero everywhere else is the
+    // same argument as validating the dead space, applied to a field.
+    for (const type of [MACRO_OP.END, MACRO_OP.TAP, MACRO_OP.PRESS, MACRO_OP.CONSUMER]) {
+      const config = good();
+      setStep(config, 1, 0, { type, arg8: 0, arg16: 4, arg16b: 1 });
+      expect(validateConfig(config)).toEqual({
+        code: FAULT.MACRO_ARG,
+        offset: macroOffset(1, 0),
+      });
+    }
+  });
+
+  it("still calls an unknown op an op problem, whatever it carries", () => {
+    // The arg16b check is per-arm rather than up front precisely so this stays
+    // MACRO_OP: the offset is what points a configurator at the cell, and the
+    // code is what tells the user which half of it is wrong.
+    const config = good();
+    setStep(config, 0, 0, { type: 0x63, arg8: 0, arg16: 0, arg16b: 77 });
+    expect(validateConfig(config)).toEqual({
+      code: FAULT.MACRO_OP,
+      offset: macroOffset(0, 0),
+    });
+  });
+
   it("validates the dead space past MACRO_END", () => {
     // Deliberate: an accepted config is canonical, so an editor that shortens a
     // macro cannot smuggle junk into steps the player never reaches.

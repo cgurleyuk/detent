@@ -1,7 +1,7 @@
 /**
  * Reading and writing `detent_config_t` in place, as bytes.
  *
- * The config is held as the 2264 bytes the device sent and patched where it
+ * The config is held as the 3288 bytes the device sent and patched where it
  * needs changing -- never parsed into an object and rebuilt. `detent_proto.py`
  * says why, and it applies exactly as much here: "a round trip has to be
  * byte-identical, and the surest way to keep it that way is to never rebuild
@@ -24,18 +24,33 @@ import {
   MATRIX_COLS,
   MODE_COUNT,
   OFF,
+  STEP_SIZE,
 } from "../proto/constants";
 
 /** The four per-input binding tables, by the names the console's `bind` uses. */
 export type Table = "key" | "cw" | "ccw" | "sw";
 
-/** One 4-byte tagged cell. `action_t` and `macro_step_t` share this shape on
- *  purpose, so an editor can treat both the same way. */
+/** One 4-byte tagged binding cell: `action_t`. */
 export interface Cell {
   /** `enum action_type`, or `enum macro_op` for a macro step. */
   type: number;
   arg8: number;
   arg16: number;
+}
+
+/**
+ * One 6-byte macro step: `macro_step_t`.
+ *
+ * A `Cell` with a second 16-bit argument. Only MACRO_DELAY reads it -- non-zero
+ * makes the wait a random draw from [arg16, arg16b] -- and the firmware refuses
+ * a config that leaves it non-zero on any other op.
+ *
+ * Optional, and absent means zero: that is what `MS_TAP` and friends do on the
+ * firmware side, where a designated initialiser zero-fills the field nobody
+ * named. Reading always yields it; only the wait editor ever sets it.
+ */
+export interface Step extends Cell {
+  arg16b?: number;
 }
 
 const BASE: Readonly<Record<Table, number>> = {
@@ -69,7 +84,7 @@ export function cellOffset(table: Table, mode: number, index: number): number {
 export function macroOffset(slot: number, step: number): number {
   if (slot < 0 || slot >= MACRO_SLOTS) throw new RangeError(`macro slot ${slot}`);
   if (step < 0 || step >= MACRO_STEPS) throw new RangeError(`macro step ${step}`);
-  return OFF.OFF_MACRO + (slot * MACRO_STEPS + step) * CELL_SIZE;
+  return OFF.OFF_MACRO + (slot * MACRO_STEPS + step) * STEP_SIZE;
 }
 
 function view(config: Uint8Array): DataView {
@@ -92,6 +107,24 @@ export function writeCellAt(config: Uint8Array, offset: number, cell: Cell): voi
   v.setUint16(offset + 2, cell.arg16, true);
 }
 
+export function readStepAt(config: Uint8Array, offset: number): Step {
+  const v = view(config);
+  return {
+    type: v.getUint8(offset),
+    arg8: v.getUint8(offset + 1),
+    arg16: v.getUint16(offset + 2, true),
+    arg16b: v.getUint16(offset + 4, true),
+  };
+}
+
+export function writeStepAt(config: Uint8Array, offset: number, step: Step): void {
+  const v = view(config);
+  v.setUint8(offset, step.type);
+  v.setUint8(offset + 1, step.arg8);
+  v.setUint16(offset + 2, step.arg16, true);
+  v.setUint16(offset + 4, step.arg16b ?? 0, true);
+}
+
 export function getCell(config: Uint8Array, table: Table, mode: number, index: number): Cell {
   return readCellAt(config, cellOffset(table, mode, index));
 }
@@ -106,12 +139,12 @@ export function setCell(
   writeCellAt(config, cellOffset(table, mode, index), cell);
 }
 
-export function getStep(config: Uint8Array, slot: number, step: number): Cell {
-  return readCellAt(config, macroOffset(slot, step));
+export function getStep(config: Uint8Array, slot: number, step: number): Step {
+  return readStepAt(config, macroOffset(slot, step));
 }
 
-export function setStep(config: Uint8Array, slot: number, step: number, cell: Cell): void {
-  writeCellAt(config, macroOffset(slot, step), cell);
+export function setStep(config: Uint8Array, slot: number, step: number, cell: Step): void {
+  writeStepAt(config, macroOffset(slot, step), cell);
 }
 
 /** How many steps a macro slot uses, i.e. the index of its first MACRO_END.
@@ -125,8 +158,8 @@ export function macroLength(config: Uint8Array, slot: number): number {
 }
 
 /** A macro slot's steps, up to but not including its terminating MACRO_END. */
-export function readMacro(config: Uint8Array, slot: number): Cell[] {
-  const steps: Cell[] = [];
+export function readMacro(config: Uint8Array, slot: number): Step[] {
+  const steps: Step[] = [];
   for (let step = 0; step < macroLength(config, slot); step++) {
     steps.push(getStep(config, slot, step));
   }
@@ -146,13 +179,13 @@ export function readMacro(config: Uint8Array, slot: number): Cell[] {
  *
  * @throws RangeError if there are more steps than the slot can hold.
  */
-export function writeMacro(config: Uint8Array, slot: number, steps: readonly Cell[]): void {
+export function writeMacro(config: Uint8Array, slot: number, steps: readonly Step[]): void {
   if (steps.length > MACRO_STEPS) {
     throw new RangeError(`${steps.length} steps, max ${MACRO_STEPS}`);
   }
   for (let step = 0; step < MACRO_STEPS; step++) {
     const value = steps[step];
-    writeCellAt(
+    writeStepAt(
       config,
       macroOffset(slot, step),
       value ?? { type: 0, arg8: 0, arg16: 0 },
@@ -280,7 +313,7 @@ export function locate(offset: number): Location {
   }
 
   if (offset >= OFF.OFF_MACRO && offset < CONFIG_SIZE) {
-    const cell = Math.floor((offset - OFF.OFF_MACRO) / CELL_SIZE);
+    const cell = Math.floor((offset - OFF.OFF_MACRO) / STEP_SIZE);
     const slot = Math.floor(cell / MACRO_STEPS);
     const step = cell % MACRO_STEPS;
     return { kind: "macro", slot, step, label: `macro ${slot}, step ${step + 1}` };

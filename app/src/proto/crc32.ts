@@ -11,7 +11,7 @@
  */
 
 /** Byte-at-a-time table, built once. 1 KB of memory to avoid eight shifts per
- *  byte over a 2264-byte config, forty-one times per read. */
+ *  byte over a 3288-byte config, fifty-nine times per read. */
 const TABLE: Uint32Array = (() => {
   const table = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {

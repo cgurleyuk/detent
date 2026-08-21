@@ -9,7 +9,7 @@
    */
   import { MACRO_DELAY_MAX_MS, MACRO_OP, MACRO_SLOTS, MACRO_STEPS } from "../proto/constants";
   import KeyPicker from "./KeyPicker.svelte";
-  import { macroLength, readMacro, type Cell } from "../config/cells";
+  import { macroLength, readMacro, type Step } from "../config/cells";
   import { validateStep } from "../config/validate";
   import { session } from "../state.svelte";
 
@@ -22,7 +22,7 @@
   let { slot = $bindable(0) }: Props = $props();
 
   const config = $derived(session.working);
-  const steps = $derived.by((): Cell[] => (config ? readMacro(config, slot) : []));
+  const steps = $derived.by((): Step[] => (config ? readMacro(config, slot) : []));
 
   /** Slots that hold something, so the picker can show which are in use. */
   const lengths = $derived.by(() =>
@@ -33,14 +33,14 @@
     { op: MACRO_OP.TAP, label: "tap", hint: "press and release — two reports" },
     { op: MACRO_OP.PRESS, label: "press", hint: "hold down; something must release it" },
     { op: MACRO_OP.RELEASE, label: "release", hint: "let go of a key held earlier" },
-    { op: MACRO_OP.DELAY, label: "wait", hint: "milliseconds" },
+    { op: MACRO_OP.DELAY, label: "wait", hint: "milliseconds, or a random range" },
     { op: MACRO_OP.CONSUMER, label: "media key", hint: "tapped, like a volume key" },
   ];
 
   const usesKeycode = (op: number) =>
     op === MACRO_OP.TAP || op === MACRO_OP.PRESS || op === MACRO_OP.RELEASE;
 
-  function replace(index: number, next: Cell): void {
+  function replace(index: number, next: Step): void {
     const list = steps.slice();
     list[index] = next;
     session.editMacro(slot, list);
@@ -70,7 +70,7 @@
   function changeOp(index: number, op: number): void {
     // Reset the arguments: arg16 is a keycode for a tap and milliseconds for a
     // wait, and reinterpreting one as the other produces nonsense.
-    const fresh: Cell =
+    const fresh: Step =
       op === MACRO_OP.DELAY
         ? { type: op, arg8: 0, arg16: 100 }
         : op === MACRO_OP.CONSUMER
@@ -79,7 +79,7 @@
     replace(index, fresh);
   }
 
-  function setArg(index: number, which: "arg8" | "arg16", value: number): void {
+  function setArg(index: number, which: "arg8" | "arg16" | "arg16b", value: number): void {
     const step = steps[index];
     if (!step) return;
     replace(index, { ...step, [which]: Number.isFinite(value) ? value : 0 });
@@ -185,7 +185,27 @@
                   onchange={(e) => setArg(i, "arg16", e.currentTarget.valueAsNumber)}
                 />
               </label>
-              <small class="muted">max {MACRO_DELAY_MAX_MS} ms</small>
+              <!-- Blank is the off switch: an empty box reads as NaN, which
+                   setArg stores as 0, which the firmware reads as an exact
+                   wait. A value at or below the lower bound is left as typed
+                   and shown red, the same as an over-max wait -- silently
+                   emptying the box would throw away what someone just wrote. -->
+              <label>
+                to
+                <input
+                  type="number"
+                  min="0"
+                  max={MACRO_DELAY_MAX_MS}
+                  placeholder="exact"
+                  value={step.arg16b || ""}
+                  onchange={(e) => setArg(i, "arg16b", e.currentTarget.valueAsNumber)}
+                />
+              </label>
+              <small class="muted">
+                {step.arg16b
+                  ? "random, re-rolled every play"
+                  : `max ${MACRO_DELAY_MAX_MS} ms`}
+              </small>
             {:else if step.type === MACRO_OP.CONSUMER}
               <KeyPicker
                 compact

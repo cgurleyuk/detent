@@ -66,9 +66,14 @@ export const MODE_COUNT = C.config.MODE_COUNT;
 export const MACRO_SLOTS = C.config.MACRO_SLOTS;
 export const MACRO_STEPS = C.config.MACRO_STEPS;
 
-/** A cell is 4 bytes, and `action_t` and `macro_step_t` share that shape on
- *  purpose -- an editor can treat both as one tagged cell. */
+/** A binding cell: `sizeof(action_t)`. */
 export const CELL_SIZE = C.config.SIZEOF_ACTION;
+
+/** A macro step: `sizeof(macro_step_t)`. Two bytes wider than a binding cell
+ *  since config v3, because only a step carries two 16-bit numbers at once --
+ *  the ends of a MACRO_DELAY's random range. Kept as its own constant rather
+ *  than assumed equal to CELL_SIZE, which is what they were through v2. */
+export const STEP_SIZE = C.config.SIZEOF_MACRO_STEP;
 
 export const MODE_CYCLE = C.config.MODE_CYCLE;
 export const SLOT_NONE = C.config.CONFIG_SLOT_NONE;

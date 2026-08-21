@@ -33,6 +33,7 @@ import {
   PROTO_VERSION,
   STATE,
   STATUS,
+  STEP_SIZE,
   STORAGE_SLOTS,
 } from "./constants";
 import { cellOffset, getHeader, macroOffset, setCell, setStep } from "../config/cells";
@@ -265,6 +266,14 @@ describe("rejection names the offending byte", () => {
       FAULT.MACRO_OP,
     ],
     [
+      "a random wait whose top is not above its bottom",
+      (c) => {
+        setStep(c, 0, 0, { type: MACRO_OP.DELAY, arg8: 0, arg16: 500, arg16b: 500 });
+        return macroOffset(0, 0);
+      },
+      FAULT.MACRO_ARG,
+    ],
+    [
       "an out-of-range setting",
       (c) => {
         c[OFF.OFF_MIDI_CHANNEL] = 99;
@@ -319,7 +328,7 @@ describe("the round trip", () => {
 
     const differing = [...after].flatMap((b, i) => (b === before[i] ? [] : [i]));
     const base = macroOffset(4, 0);
-    expect(differing.every((i) => i >= base && i < base + 4)).toBe(true);
+    expect(differing.every((i) => i >= base && i < base + STEP_SIZE)).toBe(true);
   });
 
   it("clears the staged buffer after a successful apply", async () => {

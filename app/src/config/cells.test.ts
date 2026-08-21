@@ -8,6 +8,7 @@ import {
   MACRO_STEPS,
   MODE_COUNT,
   OFF,
+  STEP_SIZE,
 } from "../proto/constants";
 import {
   TABLES,
@@ -70,7 +71,7 @@ describe("cellOffset", () => {
 describe("macroOffset", () => {
   it("starts where the generated constant says and fills to the end", () => {
     expect(macroOffset(0, 0)).toBe(OFF.OFF_MACRO);
-    expect(macroOffset(MACRO_SLOTS - 1, MACRO_STEPS - 1) + CELL_SIZE).toBe(CONFIG_SIZE);
+    expect(macroOffset(MACRO_SLOTS - 1, MACRO_STEPS - 1) + STEP_SIZE).toBe(CONFIG_SIZE);
   });
 
   it("refuses an out-of-range slot or step", () => {
@@ -161,6 +162,16 @@ describe("locate", () => {
     }
   });
 
+  it("resolves an offset in the middle of a macro step to that step", () => {
+    // A step is six bytes and a binding cell four, so locate() has to use the
+    // right stride for the region -- one shared CELL_SIZE would drift a step
+    // further out with every slot.
+    const base = macroOffset(9, 4);
+    for (let byte = 0; byte < STEP_SIZE; byte++) {
+      expect(locate(base + byte)).toMatchObject({ kind: "macro", slot: 9, step: 4 });
+    }
+  });
+
   it("resolves an offset in the middle of a cell to that cell", () => {
     // The firmware reports the offset of the field, but a future fault could
     // name a byte inside one; landing on the containing cell is right either way.
@@ -189,9 +200,9 @@ describe("readMacro / writeMacro", () => {
   it("round-trips a macro", () => {
     const config = empty();
     const steps = [
-      { type: 3, arg8: 0, arg16: 0x07 },
-      { type: 4, arg8: 0, arg16: 250 },
-      { type: 3, arg8: 2, arg16: 0x08 },
+      { type: 3, arg8: 0, arg16: 0x07, arg16b: 0 },
+      { type: 4, arg8: 0, arg16: 250, arg16b: 1000 }, // a random wait
+      { type: 3, arg8: 2, arg16: 0x08, arg16b: 0 },
     ];
     writeMacro(config, 5, steps);
     expect(readMacro(config, 5)).toEqual(steps);
@@ -207,7 +218,7 @@ describe("readMacro / writeMacro", () => {
     writeMacro(config, 0, [{ type: 3, arg8: 0, arg16: 4 }]);
 
     expect(macroLength(config, 0)).toBe(1);
-    const tail = config.subarray(macroOffset(0, 1), macroOffset(0, MACRO_STEPS - 1) + 4);
+    const tail = config.subarray(macroOffset(0, 1), macroOffset(0, MACRO_STEPS - 1) + STEP_SIZE);
     expect(tail.every((b) => b === 0)).toBe(true);
   });
 
@@ -223,12 +234,17 @@ describe("readMacro / writeMacro", () => {
     const config = empty();
     writeMacro(config, 3, [{ type: 3, arg8: 0, arg16: 9 }]);
     writeMacro(config, 2, Array.from({ length: MACRO_STEPS }, () => ({ type: 3, arg8: 0, arg16: 1 })));
-    expect(readMacro(config, 3)).toEqual([{ type: 3, arg8: 0, arg16: 9 }]);
+    expect(readMacro(config, 3)).toEqual([{ type: 3, arg8: 0, arg16: 9, arg16b: 0 }]);
   });
 
   it("fills the slot exactly, with no terminator to spare", () => {
     const config = empty();
-    const full = Array.from({ length: MACRO_STEPS }, (_, i) => ({ type: 3, arg8: 0, arg16: i + 1 }));
+    const full = Array.from({ length: MACRO_STEPS }, (_, i) => ({
+      type: 3,
+      arg8: 0,
+      arg16: i + 1,
+      arg16b: 0,
+    }));
     writeMacro(config, 0, full);
     expect(macroLength(config, 0)).toBe(MACRO_STEPS);
     expect(readMacro(config, 0)).toEqual(full);

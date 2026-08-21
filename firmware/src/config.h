@@ -42,8 +42,15 @@
 
 /* 2: the binding tables gained a leading mode dimension and the settings block
  * was carved out of `reserved`, which moved every offset after them. Free to do
- * exactly once -- before step 5, nothing has ever been written to flash. */
-#define CONFIG_VERSION 2
+ * exactly once -- before step 5, nothing has ever been written to flash.
+ *
+ * 3: macro_step_t grew a second 16-bit argument so a MACRO_DELAY can carry a
+ * range rather than one number. The first bump that costs a migration: it
+ * invalidates every saved slot and every .detent backup, and every host client
+ * has to move with it. That is why the range went in the cell instead of being
+ * squeezed into the spare arg8 byte -- if the format has to break, it should
+ * break once and land the honest encoding. */
+#define CONFIG_VERSION 3
 
 /* Note these are board-derived: a config blob is only meaningful for a board
  * with this geometry. The `size` field is the cheap cross-check. */
@@ -104,8 +111,9 @@ typedef struct {
 /* --- Macro steps --------------------------------------------------------- */
 
 /*
- * One step of a macro. Same shape as action_t on purpose: a host editor can
- * treat both as a 4-byte tagged cell.
+ * One step of a macro. A tagged cell like action_t, but two bytes wider: only
+ * a step needs to carry two 16-bit numbers at once, and widening action_t to
+ * match would cost 88 bytes to say nothing.
  *
  * MACRO_END is 0 so that a zeroed slot is a valid empty macro -- which is what
  * erased flash reads as.
@@ -115,7 +123,7 @@ enum macro_op {
     MACRO_PRESS = 1,    /* arg8 = modifiers to add, arg16 = keycode (0 = mods only) */
     MACRO_RELEASE = 2,  /* same args, removed instead */
     MACRO_TAP = 3,      /* press then release; costs two USB reports */
-    MACRO_DELAY = 4,    /* arg16 = milliseconds */
+    MACRO_DELAY = 4,    /* arg16 = milliseconds; with arg16b, a random range */
     MACRO_CONSUMER = 5, /* arg16 = consumer usage, tapped */
 };
 
@@ -123,6 +131,14 @@ typedef struct {
     uint8_t op;     /* enum macro_op */
     uint8_t arg8;   /* modifiers */
     uint16_t arg16; /* keycode, delay ms, or consumer usage */
+    /*
+     * MACRO_DELAY only, and 0 everywhere else -- config_validate() enforces
+     * both. Non-zero makes the wait a uniform random draw from
+     * [arg16, arg16b], re-rolled every time the step plays, which is what
+     * makes a macro's timing look human. 0 is an exact wait, so every macro
+     * written before this field existed means what it always meant.
+     */
+    uint16_t arg16b;
 } macro_step_t;
 
 /* --- The struct ---------------------------------------------------------- */
@@ -179,6 +195,8 @@ typedef struct {
 #define MS_TAP(kc)           { .op = MACRO_TAP, .arg16 = (kc) }
 #define MS_TAP_MOD(mod, kc)  { .op = MACRO_TAP, .arg8 = (mod), .arg16 = (kc) }
 #define MS_DELAY(ms)         { .op = MACRO_DELAY, .arg16 = (ms) }
+#define MS_DELAY_RAND(lo, hi) \
+    { .op = MACRO_DELAY, .arg16 = (lo), .arg16b = (hi) }
 #define MS_CONSUMER(usage)   { .op = MACRO_CONSUMER, .arg16 = (usage) }
 
 /* --- API ----------------------------------------------------------------- */
@@ -265,10 +283,11 @@ typedef struct {
  */
 bool config_validate(const detent_config_t *cfg, config_fault_t *fault);
 
-/* A MACRO_DELAY longer than this is refused. Not a safety limit -- the player
- * treats a delay as a deadline, not a sleep, and a macro is abortable -- but a
- * host typo turning a key into a 65-second no-op is indistinguishable from a
- * broken board, and no human-scale macro waits ten seconds. */
+/* A MACRO_DELAY longer than this is refused, at either end of a range. Not a
+ * safety limit -- the player treats a delay as a deadline, not a sleep, and a
+ * macro is abortable -- but a host typo turning a key into a 65-second no-op is
+ * indistinguishable from a broken board, and no human-scale macro waits ten
+ * seconds. */
 #define CONFIG_MACRO_DELAY_MAX_MS 10000u
 
 /* --- Layout guarantees ---------------------------------------------------- */
@@ -279,7 +298,7 @@ bool config_validate(const detent_config_t *cfg, config_fault_t *fault);
  * fails the build instead.
  */
 static_assert(sizeof(action_t) == 4, "action_t is a 4-byte wire cell");
-static_assert(sizeof(macro_step_t) == 4, "macro_step_t is a 4-byte wire cell");
+static_assert(sizeof(macro_step_t) == 6, "macro_step_t is a 6-byte wire cell");
 static_assert(sizeof(config_fault_t) == 4, "config_fault_t is a wire cell");
 
 static_assert(offsetof(detent_config_t, magic) == 0, "magic must come first");
@@ -288,7 +307,7 @@ static_assert(offsetof(detent_config_t, size) == 6, "size offset is wire format"
 static_assert(offsetof(detent_config_t, key) == 8, "key table offset is wire format");
 static_assert(offsetof(detent_config_t, default_mode) == 184, "settings offset is wire format");
 static_assert(offsetof(detent_config_t, macro) == 216, "macro pool offset is wire format");
-static_assert(sizeof(detent_config_t) == 2264, "config layout changed -- bump CONFIG_VERSION");
+static_assert(sizeof(detent_config_t) == 3288, "config layout changed -- bump CONFIG_VERSION");
 static_assert(sizeof(detent_config_t) < 4096, "config must fit one flash sector (step 5)");
 
 /* matrix_state() is a uint16_t bitmap, and hid.c indexes its live layer by the

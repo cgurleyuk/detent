@@ -31,7 +31,7 @@ static bool region_usable;
 
 /*
  * One erase-and-program staged here rather than assembled on the stack. Two
- * reasons: PICO_STACK_SIZE is 2 KB by default and a config alone is 2264 bytes,
+ * reasons: PICO_STACK_SIZE is 2 KB by default and a config alone is 3288 bytes,
  * and programming the whole sector in one call keeps the header from sharing a
  * 256-byte page with payload bytes -- there is no window in which a page
  * carrying a valid magic has been written but the payload behind it has not.
@@ -84,7 +84,7 @@ uint32_t storage_crc32(const void *data, size_t len) {
     uint32_t crc = 0xFFFFFFFFu;
 
     /*
-     * Bitwise, no lookup table. 2264 bytes is ~18k iterations, well under a
+     * Bitwise, no lookup table. 3288 bytes is ~26k iterations, well under a
      * millisecond at 125 MHz and only ever on an explicit save or load -- not
      * worth 1 KB of table, and definitely not worth the DMA sniffer.
      */

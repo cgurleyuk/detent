@@ -104,7 +104,7 @@ class HidDev:
 # This used to be a hand-maintained block, and it was only partly self-checking:
 # hello() compares four scalars against the device, but nothing on the wire
 # reports a *field offset*. A rearrangement inside detent_config_t that
-# preserved its size would have passed the handshake and then written 2264 bytes
+# preserved its size would have passed the handshake and then written 3288 bytes
 # into the wrong places. See protocol/README.md.
 
 _CONSTANTS = pathlib.Path(__file__).resolve().parent.parent / "protocol" / "constants.json"
@@ -143,6 +143,9 @@ MATRIX_COLS = _CFG["MATRIX_COLS"]
 ENC_COUNT = _CFG["ENC_COUNT"]
 MACRO_SLOTS = _CFG["MACRO_SLOTS"]
 MACRO_STEPS = _CFG["MACRO_STEPS"]
+# A macro step is wider than a binding cell -- it carries both ends of a random
+# MACRO_DELAY range. Read the stride rather than assuming the two agree.
+SIZEOF_MACRO_STEP = _CFG["SIZEOF_MACRO_STEP"]
 SLOT_NONE = _CFG["CONFIG_SLOT_NONE"]
 MODE_CYCLE = _CFG["MODE_CYCLE"]
 STORAGE_NAME_LEN = _STORAGE["STORAGE_NAME_LEN"]
@@ -394,6 +397,21 @@ def cell_offset(table, mode, index):
             "sw": OFF_ENC_SW}[table]
     span = CONFIG_KEYS if table == "key" else ENC_COUNT
     return base + (mode * span + index) * 4
+
+
+def macro_offset(slot, step):
+    return OFF_MACRO + (slot * MACRO_STEPS + step) * SIZEOF_MACRO_STEP
+
+
+def get_step(blob, slot, step):
+    """One macro step as (op, arg8, arg16, arg16b)."""
+    return struct.unpack_from("<BBHH", blob, macro_offset(slot, step))
+
+
+def set_step(blob, slot, step, cell):
+    out = bytearray(blob)
+    struct.pack_into("<BBHH", out, macro_offset(slot, step), *cell)
+    return bytes(out)
 
 
 def get_cell(blob, table, mode, index):
@@ -684,7 +702,7 @@ def cmd_dump(args, link):
     for s in range(MACRO_SLOTS):
         steps = 0
         while steps < MACRO_STEPS:
-            op = blob[OFF_MACRO + (s * MACRO_STEPS + steps) * 4]
+            op = blob[OFF_MACRO + (s * MACRO_STEPS + steps) * SIZEOF_MACRO_STEP]
             if op == MACRO_OP["END"]:
                 break
             steps += 1
@@ -882,9 +900,15 @@ def cmd_selftest(args, link):
         link.apply()
 
     changed = set_cell(live, "key", 0, 0, (1, 0, 0x1E))  # HID_KEY_1
+    # A random wait is the widest thing the config can hold, and the only field
+    # the console cannot edit. Putting one in here means both ends of the range
+    # have to survive the wire and the flash round trip that follows.
+    changed = set_step(changed, 0, 0, (MACRO_OP["DELAY"], 0, 200, 2000))
     link.write_config(changed)
     link.apply()
     c.check("apply changed the live config", link.read_config() == changed)
+    c.check("a random wait survived the round trip",
+            get_step(link.read_config(), 0, 0) == (MACRO_OP["DELAY"], 0, 200, 2000))
 
     before_seq = slots[target]["seq"]
     link.request("save", arg=target)
@@ -959,7 +983,7 @@ def main(argv=None):
     sub.add_parser("defaults", help="reload the compiled defaults (RAM only)")
 
     r = sub.add_parser("read", help="read the config")
-    r.add_argument("-o", "--out", help="save the raw 2264 bytes here")
+    r.add_argument("-o", "--out", help=f"save the raw {CONFIG_SIZE} bytes here")
 
     w = sub.add_parser("write", help="write a config back")
     w.add_argument("file")

@@ -5,7 +5,7 @@
  *
  * The two config buffers are `$state.raw` rather than `$state`, and that is
  * load-bearing. Plain `$state` deep-proxies what you give it so that mutating a
- * property triggers an update; that is the wrong model for a 2264-byte payload
+ * property triggers an update; that is the wrong model for a 3288-byte payload
  * held as raw bytes. Instead every edit copies, patches the copy and reassigns,
  * and the reassignment is what the UI reacts to. A copy costs microseconds, and
  * in exchange `deviceCopy` can never be quietly mutated into agreeing with
@@ -24,6 +24,7 @@ import {
   writeMacro,
   type Cell,
   type Location,
+  type Step,
   type Table,
 } from "./config/cells";
 import { validateConfig } from "./config/validate";
@@ -211,7 +212,7 @@ export class Session {
    * every step after it, and `writeMacro` also clears the tail -- which the
    * firmware checks.
    */
-  editMacro(slot: number, steps: readonly Cell[]): void {
+  editMacro(slot: number, steps: readonly Step[]): void {
     const current = this.working;
     if (!current) return;
     const next = current.slice();

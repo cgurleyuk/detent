@@ -34,7 +34,16 @@ import {
   OFF,
   RESERVED_LEN,
 } from "../proto/constants";
-import { cellOffset, getHeader, macroOffset, readCellAt, type Cell, type Table } from "./cells";
+import {
+  cellOffset,
+  getHeader,
+  macroOffset,
+  readCellAt,
+  readStepAt,
+  type Cell,
+  type Step,
+  type Table,
+} from "./cells";
 
 export interface Fault {
   code: number;
@@ -77,19 +86,28 @@ export function validateAction(cell: Cell, offset: number): Verdict {
 }
 
 /** One macro step. Mirrors `validate_step()`. */
-export function validateStep(cell: Cell, offset: number): Verdict {
+export function validateStep(cell: Step, offset: number): Verdict {
   const bad = (code: number): Fault => ({ code, offset });
+  // Only DELAY reads it; every other op has to leave it zero. Checked per arm
+  // rather than up front so an op we do not know is still an op problem.
+  const arg16b = cell.arg16b ?? 0;
 
   switch (cell.type) {
     case MACRO_OP.END:
     case MACRO_OP.CONSUMER:
-      return null;
+      return arg16b === 0 ? null : bad(FAULT.MACRO_ARG);
     case MACRO_OP.PRESS:
     case MACRO_OP.RELEASE:
     case MACRO_OP.TAP:
-      return cell.arg16 <= 0xff ? null : bad(FAULT.MACRO_ARG); // truncation, as above
+      return cell.arg16 <= 0xff && arg16b === 0 ? null : bad(FAULT.MACRO_ARG); // truncation, as above
     case MACRO_OP.DELAY:
-      return cell.arg16 <= MACRO_DELAY_MAX_MS ? null : bad(FAULT.MACRO_ARG);
+      // arg16b === 0 is an exact wait; anything else is the top of a random
+      // range and must be strictly above the bottom, so that a fixed wait has
+      // exactly one encoding.
+      return cell.arg16 <= MACRO_DELAY_MAX_MS &&
+        (arg16b === 0 || (arg16b > cell.arg16 && arg16b <= MACRO_DELAY_MAX_MS))
+        ? null
+        : bad(FAULT.MACRO_ARG);
     default:
       return bad(FAULT.MACRO_OP);
   }
@@ -160,7 +178,7 @@ export function validateConfig(config: Uint8Array): Verdict {
   for (let slot = 0; slot < MACRO_SLOTS; slot++) {
     for (let step = 0; step < MACRO_STEPS; step++) {
       const offset = macroOffset(slot, step);
-      const verdict = validateStep(readCellAt(config, offset), offset);
+      const verdict = validateStep(readStepAt(config, offset), offset);
       if (verdict) return verdict;
     }
   }

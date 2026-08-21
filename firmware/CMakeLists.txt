@@ -133,6 +133,7 @@ target_link_libraries(detent_fw PRIVATE
     hardware_flash      # flash_range_erase() / flash_range_program()
     pico_flash          # flash_safe_execute()
     pico_unique_id      # the board ID in the protocol handshake
+    pico_rand           # get_rand_32() for a MACRO_DELAY with a random range
 )
 
 pico_enable_stdio_usb(detent_fw 1)

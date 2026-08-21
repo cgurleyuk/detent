@@ -105,10 +105,15 @@ export function mockDefaultConfig(): Uint8Array {
     setCell(config, "sw", mode, 1, cell(ACTION.MODE, MODE_CYCLE));
   }
 
-  // Macro 0 types "detent".
-  for (const [step, keycode] of [0x07, 0x08, 0x17, 0x08, 0x11, 0x17].entries()) {
+  // Macro 0 types "detent", then waits a random 200-600 ms and types "!" --
+  // the wait is there so the editor has a random range to show with no board
+  // attached, and so the contract test moves a non-zero arg16b over the wire.
+  const typed = [0x07, 0x08, 0x17, 0x08, 0x11, 0x17];
+  for (const [step, keycode] of typed.entries()) {
     setStep(config, 0, step, cell(MACRO_OP.TAP, 0, keycode));
   }
+  setStep(config, 0, typed.length, { type: MACRO_OP.DELAY, arg8: 0, arg16: 200, arg16b: 600 });
+  setStep(config, 0, typed.length + 1, cell(MACRO_OP.TAP, 0x02, 0x1e));
 
   setSettings(config, {
     defaultMode: 0,
