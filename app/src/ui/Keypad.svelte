@@ -17,6 +17,8 @@
     ENC_COUNT,
     MATRIX_COLS,
     MODE_CYCLE,
+    SLOT_NEXT,
+    SLOT_PREV,
   } from "../proto/constants";
   import { getCell, inputName, type Cell, type Table } from "../config/cells";
   import { formatAction } from "../config/grammar";
@@ -67,6 +69,19 @@
         return {
           kind: "layer",
           detail: cell.arg8 === MODE_CYCLE ? "next" : String(cell.arg8),
+          family: "layer",
+        };
+      case ACTION.SLOT:
+        // The `layer` family, because switching profile and switching layer are
+        // the same category of thing -- the kind line is what tells them apart.
+        return {
+          kind: "profile",
+          detail:
+            cell.arg8 === SLOT_NEXT
+              ? "next"
+              : cell.arg8 === SLOT_PREV
+                ? "prev"
+                : String(cell.arg8),
           family: "layer",
         };
       default:

@@ -264,6 +264,15 @@ static bool validate_action(const action_t *a, size_t off, config_fault_t *f) {
     case ACTION_MODE:
         return (a->arg8 < MODE_COUNT || a->arg8 == MODE_CYCLE) ||
                fault(f, CONFIG_FAULT_ACTION_ARG, off);
+    case ACTION_SLOT:
+        /* Bounded on STORAGE_SLOTS rather than a constant of its own: this file
+         * already includes storage.h and already spells the bound that way in
+         * config_save() and config_load(). arg16 goes unchecked, like
+         * ACTION_MODE's -- nothing reads it, and inventing a stricter rule than
+         * the arm this copies would reject cells the firmware acts on fine. */
+        return (a->arg8 < STORAGE_SLOTS || a->arg8 == SLOT_NEXT ||
+                a->arg8 == SLOT_PREV) ||
+               fault(f, CONFIG_FAULT_ACTION_ARG, off);
     default:
         /*
          * Deliberately stricter than actions.c, which tolerates an unknown type
@@ -436,6 +445,44 @@ bool config_use(uint8_t slot) {
         return false;
     }
     return storage_set_boot_slot(slot);
+}
+
+/*
+ * Written over config_load() so it inherits every property that has: the peek
+ * and the semantic validation happen before a byte is copied, active_slot moves
+ * with the copy, and config_changed() tells actions.c to let go of what the
+ * outgoing config justified.
+ *
+ * Empty and corrupt slots are skipped rather than refused. A board with slots 0
+ * and 2 written and 1 erased must not dead-end on 1 -- and the two states are
+ * already one state everywhere else in this tree, because there is nothing a
+ * user would do differently about them.
+ */
+bool config_step_slot(int dir) {
+    if (dir == 0) {
+        return false;
+    }
+
+    uint8_t from = active_slot;
+    /* Going down is going up by STORAGE_SLOTS - 1, which keeps the walk in
+     * unsigned arithmetic and off the negative-modulo question entirely. */
+    uint8_t step = (dir > 0) ? 1u : (uint8_t)(STORAGE_SLOTS - 1u);
+    uint8_t s = (from == CONFIG_SLOT_NONE)
+                    ? (uint8_t)((dir > 0) ? 0u : STORAGE_SLOTS - 1u)
+                    : (uint8_t)((from + step) % STORAGE_SLOTS);
+
+    for (uint8_t n = 0; n < STORAGE_SLOTS; n++) {
+        /* The `s != from` guard is what makes a board with one loadable slot a
+         * no-op instead of a reload: the bytes would be identical, but the
+         * reload still drops every held key and every sounding note. When
+         * `from` is CONFIG_SLOT_NONE it matches nothing, so a device on the
+         * compiled defaults considers all four. */
+        if (s != from && config_load(s)) {
+            return true;
+        }
+        s = (uint8_t)((s + step) % STORAGE_SLOTS);
+    }
+    return false;
 }
 
 uint8_t config_slot(void) {

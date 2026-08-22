@@ -22,6 +22,14 @@
 
 static bool was_connected;
 
+/*
+ * The slot the console last told anyone about, so that a profile switch coming
+ * from a key press is visible rather than silent. Polled rather than pushed:
+ * actions.c is not a producer for the event ring (see actions.h), and a
+ * one-byte compare per iteration is cheaper than making it one.
+ */
+static uint8_t reported_slot;
+
 static void print_banner(void) {
     uint32_t dropped = events_dropped();
 
@@ -59,6 +67,7 @@ static void print_help(void) {
     printf("    input: rNcN, kN, eNcw, eNccw, eNsw\n");
     printf("    spec:  none | key [mods] <keycode> | cons <usage> | macro <slot>\n");
     printf("           note <note> [vel] | cc <cc> <val|step> | mode <n|cycle>\n");
+    printf("           slot <n|next|prev>  (loads a profile; boot slot unchanged)\n");
     printf("    numbers are decimal, or hex with an explicit 0x (0x1e, not 1e)\n");
     printf("    'd' prints specs in exactly this form, so a dumped cell can be\n");
     printf("    pasted after 'bind <mode> <input>'\n");
@@ -150,6 +159,15 @@ static void print_action(const action_t *a) {
             printf("mode  cycle");
         } else {
             printf("mode  %u", a->arg8);
+        }
+        break;
+    case ACTION_SLOT:
+        if (a->arg8 == SLOT_NEXT) {
+            printf("slot  next");
+        } else if (a->arg8 == SLOT_PREV) {
+            printf("slot  prev");
+        } else {
+            printf("slot  %u", a->arg8);
         }
         break;
     default:
@@ -561,8 +579,31 @@ static bool parse_action(char **tok, uint n, action_t *out) {
         *out = (action_t){ .type = ACTION_MODE, .arg8 = (uint8_t)a };
         return true;
     }
+    if (!strcmp(tok[0], "slot")) {
+        if (n != 2) {
+            return spec_arity("slot <n|next|prev>");
+        }
+        /* Both sentinel words before the number, the way `mode cycle` is: they
+         * are 0xFE and 0xFF, which arg_u32's STORAGE_SLOTS-1 bound would
+         * reject. Not parse_slot() either -- its message names only the numeric
+         * half of the grammar. */
+        if (!strcmp(tok[1], "next")) {
+            *out = (action_t){ .type = ACTION_SLOT, .arg8 = SLOT_NEXT };
+            return true;
+        }
+        if (!strcmp(tok[1], "prev")) {
+            *out = (action_t){ .type = ACTION_SLOT, .arg8 = SLOT_PREV };
+            return true;
+        }
+        if (!arg_u32("slot", tok[1], STORAGE_SLOTS - 1u, &a)) {
+            return false;
+        }
+        *out = (action_t){ .type = ACTION_SLOT, .arg8 = (uint8_t)a };
+        return true;
+    }
 
-    printf("unknown action '%s' -- none, key, cons, macro, note, cc, mode\n", tok[0]);
+    printf("unknown action '%s' -- none, key, cons, macro, note, cc, mode, "
+           "slot\n", tok[0]);
     return false;
 }
 
@@ -793,6 +834,10 @@ static void handle_line(char *line) {
     } else {
         printf("unknown command '%s' -- '?' for help\n", c);
     }
+
+    /* `load`, `use` and `defaults` announce their own move in their own words.
+     * Resyncing here keeps console_task() from saying it a second time. */
+    reported_slot = config_slot();
 }
 
 /*
@@ -828,6 +873,7 @@ static void line_char(int c) {
 void console_init(void) {
     was_connected = false;
     cmd_len = 0;
+    reported_slot = config_slot();
 }
 
 void console_task(void) {
@@ -840,6 +886,10 @@ void console_task(void) {
     bool connected = stdio_usb_connected();
     if (connected && !was_connected) {
         print_banner();
+        /* Whatever happened while nobody was listening is not news. Without
+         * this, plugging a terminal in after a slot key was pressed would
+         * report the switch as if it had just happened. */
+        reported_slot = config_slot();
     }
     was_connected = connected;
 
@@ -852,6 +902,15 @@ void console_task(void) {
     event_t e;
     while (events_pop(&e)) {
         print_event(&e);
+    }
+
+    /* After the events, so the key press that caused it reads first. */
+    uint8_t slot_now = config_slot();
+    if (slot_now != reported_slot) {
+        reported_slot = slot_now;
+        printf("slot -> ");
+        print_slot_ref(slot_now);
+        printf("; mode %u (%s)\n", actions_mode(), mode_name(actions_mode()));
     }
 
     /* One character per iteration. The loop comes back around in microseconds,

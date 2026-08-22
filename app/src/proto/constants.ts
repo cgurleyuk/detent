@@ -77,6 +77,13 @@ export const STEP_SIZE = C.config.SIZEOF_MACRO_STEP;
 
 export const MODE_CYCLE = C.config.MODE_CYCLE;
 export const SLOT_NONE = C.config.CONFIG_SLOT_NONE;
+
+/* ACTION_SLOT's two sentinels: step to the adjacent profile rather than naming
+ * one. SLOT_NEXT is 255, the same number as SLOT_NONE above -- unrelated
+ * namespaces (an action's arg8 against a DeviceInfo.activeSlot), and the
+ * firmware spells them as two constants for the same reason. */
+export const SLOT_NEXT = C.config.SLOT_NEXT;
+export const SLOT_PREV = C.config.SLOT_PREV;
 export const MACRO_DELAY_MAX_MS = C.config.CONFIG_MACRO_DELAY_MAX_MS;
 export const RESERVED_LEN = C.config.RESERVED_LEN;
 
@@ -144,6 +151,7 @@ export const ACTION = {
   MIDI_NOTE: C.enums.action_type.ACTION_MIDI_NOTE,
   MIDI_CC: C.enums.action_type.ACTION_MIDI_CC,
   MODE: C.enums.action_type.ACTION_MODE,
+  SLOT: C.enums.action_type.ACTION_SLOT,
 } as const;
 
 export const MACRO_OP = {

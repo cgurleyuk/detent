@@ -68,11 +68,36 @@ export class Session {
   fault = $state<{ text: string; where: Location } | null>(null);
 
   /** Set when the board's config changed underneath us -- someone edited it
-   *  from the CDC console. Cleared by re-reading or by overwriting anyway. */
+   *  from the CDC console, or a key bound to ACTION_SLOT loaded another
+   *  profile. Cleared by re-reading or by overwriting anyway. */
   drift = $state(false);
+
+  /** The slot the board switched to, when a poll caught that as the cause of
+   *  `drift`. Null when drift was found by the pre-write CRC check, which knows
+   *  only that the bytes moved and not who moved them. */
+  driftSlot = $state<number | null>(null);
 
   #client: DetentClient | null = null;
   #transport: Transport | null = null;
+  #poll: ReturnType<typeof setInterval> | null = null;
+
+  /*
+   * One request at a time, in the order they were asked for.
+   *
+   * `DetentClient` refuses a second request while one is in flight, which was
+   * fine while every request came from a click. The STATUS poll is the first
+   * caller that fires on its own schedule, so without a queue a poll landing a
+   * millisecond before a user's write would fail the write with "a STATUS
+   * request is still in flight". Chaining costs nothing when nothing overlaps.
+   */
+  #chain: Promise<unknown> = Promise.resolve();
+
+  #serialize<T>(fn: () => Promise<T>): Promise<T> {
+    /* Both arms, so one rejection does not strand the queue. */
+    const next = this.#chain.then(fn, fn);
+    this.#chain = next.catch(() => {});
+    return next;
+  }
 
   get client(): DetentClient | null {
     return this.#client;
@@ -129,6 +154,7 @@ export class Session {
 
       await this.reload();
       await this.refreshSlots();
+      this.#startPolling();
     } catch (error) {
       await this.disconnect();
       this.error = describe(error);
@@ -136,6 +162,7 @@ export class Session {
   }
 
   async disconnect(): Promise<void> {
+    this.#stopPolling();
     await this.#transport?.close().catch(() => {});
     this.#transport = null;
     this.#client = null;
@@ -157,14 +184,70 @@ export class Session {
       this.deviceCopy = config;
       this.working = config.slice();
       this.drift = false;
+      this.driftSlot = null;
       this.fault = null;
     });
   }
 
+  /**
+   * Ask the board what it is doing, and notice if it has moved underneath us.
+   *
+   * `activeSlot` changing means a key bound to ACTION_SLOT loaded a different
+   * profile, so the config on the board is now a different config and the
+   * working copy is against a profile that is no longer loaded. That is exactly
+   * what `drift` says, and naming the slot lets the banner say what happened
+   * rather than guessing at a console edit.
+   */
   async refreshStatus(): Promise<void> {
     await this.#run(async (client) => {
-      this.info = await client.status();
+      const was = this.info?.activeSlot;
+      const info = await client.status();
+      this.info = info;
+      if (was !== undefined && info.activeSlot !== was) {
+        this.drift = true;
+        this.driftSlot = info.activeSlot;
+      }
     });
+  }
+
+  /*
+   * The board can move underneath this app without being asked to: the CDC
+   * console can edit it, and a key bound to ACTION_SLOT can swap the whole
+   * profile. The protocol is strictly request/response and never pushes, so
+   * noticing means asking.
+   *
+   * STATUS is one frame and is explicitly safe mid-transfer, but it is skipped
+   * while another request is in flight so a poll can never sit in front of a
+   * user's write. `activeSlot` moving is the interesting edge: the config on
+   * the board is now a different config, so any local edit is against a
+   * profile that is no longer loaded -- which is exactly what `drift` says.
+   */
+  #startPolling(): void {
+    this.#stopPolling();
+    this.#poll = setInterval(() => void this.#pollOnce(), 1000);
+  }
+
+  #stopPolling(): void {
+    if (this.#poll !== null) {
+      clearInterval(this.#poll);
+      this.#poll = null;
+    }
+  }
+
+  async #pollOnce(): Promise<void> {
+    /* Skipped rather than queued while the user is doing something: a poll is
+     * never worth adding latency to a click, and the next tick is a second
+     * away. `error` is restored because a poll must not clear a banner the user
+     * has not read, nor raise one of its own -- the next real request will
+     * surface a connection that has genuinely gone. */
+    if (!this.#client || this.busy) return;
+    const banner = this.error;
+    const slotWas = this.info?.activeSlot;
+    await this.refreshStatus();
+    this.error = banner;
+    if (slotWas !== undefined && this.info?.activeSlot !== slotWas) {
+      await this.refreshSlots();
+    }
   }
 
   async refreshSlots(): Promise<void> {
@@ -270,6 +353,7 @@ export class Session {
 
       this.deviceCopy = working.slice();
       this.drift = false;
+      this.driftSlot = null;
       this.fault = null;
       this.error = null;
       // active_slot and active_mode can both have moved.
@@ -349,6 +433,7 @@ export class Session {
         this.deviceCopy = config;
         this.working = config.slice();
         this.drift = false;
+        this.driftSlot = null;
         this.fault = null;
       }
       return true;
@@ -420,7 +505,7 @@ export class Session {
     if (!client) return;
     this.busy = true;
     try {
-      await action(client);
+      await this.#serialize(() => action(client));
     } catch (error) {
       this.error = describe(error);
     } finally {

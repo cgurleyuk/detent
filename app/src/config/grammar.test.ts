@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { ACTION, MACRO_SLOTS, MODE_COUNT, MODE_CYCLE } from "../proto/constants";
+import {
+  ACTION,
+  MACRO_SLOTS,
+  MODE_COUNT,
+  MODE_CYCLE,
+  SLOT_NEXT,
+  SLOT_PREV,
+  STORAGE_SLOTS,
+} from "../proto/constants";
 import type { Cell } from "./cells";
 import { GrammarError, formatAction, parseActionText, parseNumber } from "./grammar";
 
@@ -32,6 +40,11 @@ function everyValidCell(): Cell[] {
     cells.push({ type: ACTION.MODE, arg8: mode, arg16: 0 });
   }
   cells.push({ type: ACTION.MODE, arg8: MODE_CYCLE, arg16: 0 });
+  for (let slot = 0; slot < STORAGE_SLOTS; slot++) {
+    cells.push({ type: ACTION.SLOT, arg8: slot, arg16: 0 });
+  }
+  cells.push({ type: ACTION.SLOT, arg8: SLOT_NEXT, arg16: 0 });
+  cells.push({ type: ACTION.SLOT, arg8: SLOT_PREV, arg16: 0 });
 
   return cells;
 }
@@ -62,6 +75,9 @@ describe("the bind grammar", () => {
     expect(formatAction({ type: ACTION.MIDI_CC, arg8: 16, arg16: 2 })).toBe("cc    16 2");
     expect(formatAction({ type: ACTION.MODE, arg8: MODE_CYCLE, arg16: 0 })).toBe("mode  cycle");
     expect(formatAction({ type: ACTION.MODE, arg8: 1, arg16: 0 })).toBe("mode  1");
+    expect(formatAction({ type: ACTION.SLOT, arg8: SLOT_NEXT, arg16: 0 })).toBe("slot  next");
+    expect(formatAction({ type: ACTION.SLOT, arg8: SLOT_PREV, arg16: 0 })).toBe("slot  prev");
+    expect(formatAction({ type: ACTION.SLOT, arg8: 2, arg16: 0 })).toBe("slot  2");
   });
 
   it("parses the README's examples", () => {
@@ -91,6 +107,7 @@ describe("the bind grammar", () => {
     expect(() => parseActionText("note 128")).toThrow(GrammarError);
     expect(() => parseActionText(`macro ${MACRO_SLOTS}`)).toThrow(GrammarError);
     expect(() => parseActionText(`mode ${MODE_COUNT}`)).toThrow(GrammarError);
+    expect(() => parseActionText(`slot ${STORAGE_SLOTS}`)).toThrow(GrammarError);
   });
 });
 

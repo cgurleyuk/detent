@@ -13,6 +13,9 @@
     MACRO_SLOTS,
     MODE_COUNT,
     MODE_CYCLE,
+    SLOT_NEXT,
+    SLOT_PREV,
+    STORAGE_SLOTS,
   } from "../proto/constants";
   import KeyPicker from "./KeyPicker.svelte";
   import { getCell, inputName, type Cell, type Table } from "../config/cells";
@@ -62,6 +65,7 @@
     { type: ACTION.MIDI_NOTE, label: "MIDI note" },
     { type: ACTION.MIDI_CC, label: "MIDI CC" },
     { type: ACTION.MODE, label: "switch layer" },
+    { type: ACTION.SLOT, label: "load profile" },
   ];
 
   /** The local mirror's opinion of this cell, for immediate feedback. */
@@ -237,6 +241,33 @@
           <option value={String(m)}>mode {m}</option>
         {/each}
       </select>
+    </label>
+  {:else if cell.type === ACTION.SLOT}
+    <label class="field">
+      <span>load</span>
+      <select
+        value={cell.arg8 === SLOT_NEXT
+          ? "next"
+          : cell.arg8 === SLOT_PREV
+            ? "prev"
+            : String(cell.arg8)}
+        onchange={(e) => {
+          const v = e.currentTarget.value;
+          setArg("arg8", v === "next" ? SLOT_NEXT : v === "prev" ? SLOT_PREV : Number(v));
+        }}
+      >
+        <option value="next">the next profile</option>
+        <option value="prev">the previous profile</option>
+        {#each Array.from({ length: STORAGE_SLOTS }, (_, i) => i) as i (i)}
+          <option value={String(i)}>
+            slot {i}{session.slots[i]?.name ? ` — ${session.slots[i]!.name}` : ""}
+          </option>
+        {/each}
+      </select>
+      <small>
+        Loads that profile into RAM when this input fires. The boot slot is not
+        changed, and unsaved edits in this app are replaced.
+      </small>
     </label>
   {/if}
 

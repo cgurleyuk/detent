@@ -33,6 +33,9 @@ import {
   MODE_CYCLE,
   OFF,
   RESERVED_LEN,
+  SLOT_NEXT,
+  SLOT_PREV,
+  STORAGE_SLOTS,
 } from "../proto/constants";
 import {
   cellOffset,
@@ -80,6 +83,12 @@ export function validateAction(cell: Cell, offset: number): Verdict {
       return cell.arg8 <= 127 && cell.arg16 <= 127 ? null : bad(FAULT.ACTION_ARG);
     case ACTION.MODE:
       return cell.arg8 < MODE_COUNT || cell.arg8 === MODE_CYCLE ? null : bad(FAULT.ACTION_ARG);
+    case ACTION.SLOT:
+      // Bounded on STORAGE_SLOTS because that is the bound `config_validate()`
+      // spells; arg16 goes unchecked there too.
+      return cell.arg8 < STORAGE_SLOTS || cell.arg8 === SLOT_NEXT || cell.arg8 === SLOT_PREV
+        ? null
+        : bad(FAULT.ACTION_ARG);
     default:
       return bad(FAULT.ACTION_TYPE);
   }

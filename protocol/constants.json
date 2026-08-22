@@ -77,6 +77,8 @@
     "MODE_HID": 0,
     "MODE_MIDI": 1,
     "MODE_CYCLE": 255,
+    "SLOT_NEXT": 255,
+    "SLOT_PREV": 254,
     "MACRO_SLOTS": 16,
     "MACRO_STEPS": 32,
     "CONFIG_SLOT_NONE": 255,
@@ -180,7 +182,8 @@
       "ACTION_MACRO": 3,
       "ACTION_MIDI_NOTE": 4,
       "ACTION_MIDI_CC": 5,
-      "ACTION_MODE": 6
+      "ACTION_MODE": 6,
+      "ACTION_SLOT": 7
     },
     "macro_op": {
       "MACRO_END": 0,

@@ -19,6 +19,9 @@ import {
   MACRO_SLOTS,
   MODE_COUNT,
   MODE_CYCLE,
+  SLOT_NEXT,
+  SLOT_PREV,
+  STORAGE_SLOTS,
 } from "../proto/constants";
 import type { Cell } from "./cells";
 
@@ -101,6 +104,15 @@ export function parseAction(tokens: readonly string[]): Cell {
       if (args.length !== 1) return arity("mode <mode>   or   mode cycle");
       if (args[0]!.toLowerCase() === "cycle") return cell(ACTION.MODE, MODE_CYCLE, 0);
       return cell(ACTION.MODE, parseNumber(args[0]!, MODE_COUNT - 1), 0);
+    case "slot": {
+      if (args.length !== 1) return arity("slot <slot>   or   slot next|prev");
+      // Both words before the number, as `cycle` is: the sentinels are 254 and
+      // 255, which parseNumber's STORAGE_SLOTS - 1 bound would reject.
+      const word = args[0]!.toLowerCase();
+      if (word === "next") return cell(ACTION.SLOT, SLOT_NEXT, 0);
+      if (word === "prev") return cell(ACTION.SLOT, SLOT_PREV, 0);
+      return cell(ACTION.SLOT, parseNumber(args[0]!, STORAGE_SLOTS - 1), 0);
+    }
 
     default:
       throw new GrammarError(`unknown action '${verb}'`);
@@ -134,6 +146,10 @@ export function formatAction(cell: Cell): string {
       return `cc    ${cell.arg8} ${cell.arg16}`;
     case ACTION.MODE:
       return cell.arg8 === MODE_CYCLE ? "mode  cycle" : `mode  ${cell.arg8}`;
+    case ACTION.SLOT:
+      if (cell.arg8 === SLOT_NEXT) return "slot  next";
+      if (cell.arg8 === SLOT_PREV) return "slot  prev";
+      return `slot  ${cell.arg8}`;
     default:
       return `type=${cell.type} (unimplemented)`;
   }

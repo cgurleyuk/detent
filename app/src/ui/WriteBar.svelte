@@ -77,8 +77,14 @@
 
 {#if session.drift}
   <p class="banner">
-    The board's config changed since it was read — most likely a <code>bind</code>
-    typed at the CDC console. Writing now would discard that.
+    {#if session.driftSlot !== null}
+      The board loaded profile {session.driftSlot} — a key bound to
+      <code>slot</code> was pressed. What is on screen is the profile that was
+      showing before, so writing now would put it into slot {session.driftSlot}.
+    {:else}
+      The board's config changed since it was read — most likely a
+      <code>bind</code> typed at the CDC console. Writing now would discard that.
+    {/if}
     <button onclick={() => session.reload()}>Re-read the board</button>
     <button onclick={() => session.writeToDevice(true)}>Overwrite anyway</button>
   </p>

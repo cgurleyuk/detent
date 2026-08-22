@@ -123,6 +123,31 @@ describe("drift detection", () => {
     await session.reload();
     expect(await session.deviceChanged()).toBe(false);
   });
+
+  it("notices a profile switch made at the board, and says which slot", async () => {
+    // Stands in for a key bound to `slot`: the board loads another profile and
+    // the protocol never says so, because it only ever answers questions.
+    const { session } = await connected();
+    const client = session.client!;
+    await client.save(1);
+    await client.load(1);
+
+    expect(session.drift).toBe(false);
+    await session.refreshStatus();
+    expect(session.drift).toBe(true);
+    expect(session.driftSlot).toBe(1);
+
+    await session.reload();
+    expect(session.drift).toBe(false);
+    expect(session.driftSlot).toBeNull();
+  });
+
+  it("does not cry drift when the slot has not moved", async () => {
+    const { session } = await connected();
+    await session.refreshStatus();
+    expect(session.drift).toBe(false);
+    expect(session.driftSlot).toBeNull();
+  });
 });
 
 describe("writing to the board", () => {

@@ -181,6 +181,8 @@ int main(void)
     NUM(4, MODE_HID);
     NUM(4, MODE_MIDI);
     NUM(4, MODE_CYCLE);
+    NUM(4, SLOT_NEXT);
+    NUM(4, SLOT_PREV);
     NUM(4, MACRO_SLOTS);
     NUM(4, MACRO_STEPS);
     NUM(4, CONFIG_SLOT_NONE);
@@ -304,6 +306,7 @@ int main(void)
     NUM(6, ACTION_MIDI_NOTE);
     NUM(6, ACTION_MIDI_CC);
     NUM(6, ACTION_MODE);
+    NUM(6, ACTION_SLOT);
     group_close(4);
 
     group_open(4, "macro_op");

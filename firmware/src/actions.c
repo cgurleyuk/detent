@@ -167,6 +167,32 @@ uint8_t actions_mode(void) {
 /* --- Dispatch ------------------------------------------------------------- */
 
 /*
+ * ACTION_SLOT, from either a key or a detent.
+ *
+ * Note what this does to the caller: config_load() memcpy's a whole config over
+ * the buffer that config_active() hands out, so the `cfg` and `a` pointers held
+ * further up actions_task() keep pointing somewhere valid but stop describing
+ * what they described. Every read through them has already happened by the time
+ * we get here -- input_edge() copies into held[] before dispatching, and arg8 is
+ * evaluated as an argument below -- so nothing reads a stale view. What does
+ * change is that any other edge in the same 1 ms scan is dispatched under the
+ * incoming profile, which is the same thing ACTION_MODE already does to `mode`,
+ * and is the honest answer: the new profile is in force from here.
+ *
+ * Failures are silent. Nothing in the scan path may print, and a key press has
+ * no channel to report on anyway.
+ */
+static void load_slot(uint8_t arg8) {
+    if (arg8 == SLOT_NEXT) {
+        (void)config_step_slot(+1);
+    } else if (arg8 == SLOT_PREV) {
+        (void)config_step_slot(-1);
+    } else {
+        (void)config_load(arg8);
+    }
+}
+
+/*
  * A held input (matrix key or encoder shaft switch), on either edge.
  * `live_slot` is the key index, or CONFIG_KEYS + n for encoder n's switch.
  * `ch` is the MIDI channel latched on the press edge -- see held_ch[].
@@ -191,6 +217,11 @@ static void dispatch_hold(uint8_t live_slot, const action_t *a, bool down, uint8
     case ACTION_MODE:
         if (down) {
             actions_set_mode(a->arg8);
+        }
+        break;
+    case ACTION_SLOT:
+        if (down) {
+            load_slot(a->arg8);
         }
         break;
     case ACTION_MIDI_NOTE: {
@@ -290,6 +321,12 @@ static bool dispatch_rotation(const action_t *a, int dir) {
     }
     case ACTION_MODE:
         actions_set_mode(a->arg8);
+        return true;
+    case ACTION_SLOT:
+        /* True unconditionally, even when no slot was loadable: there is no
+         * queue to retry against, and the pending re-test in actions_task()
+         * relies on a consumed detent here. */
+        load_slot(a->arg8);
         return true;
     default:
         return true; /* nothing bound: consume the detent */
@@ -429,12 +466,21 @@ void actions_config_changed(void) {
     q_head = 0;
     q_tail = 0;
 
-    /* Re-seeded, not preserved: default_mode is part of what changed, and the
-     * new config's layer 1 may mean something entirely different. Nothing is
-     * held at this point, so this is the one place assigning to `mode` outside
-     * actions_set_mode() is honest. */
-    mode = config_active()->default_mode < MODE_COUNT ? config_active()->default_mode
-                                                      : MODE_HID;
+    /*
+     * Preserved, not re-seeded. default_mode is the layer the board *boots*
+     * into, not the layer every reload snaps back to: a profile switch from a
+     * key must not drop the player out of the MIDI layer mid-set, and once that
+     * is true for ACTION_SLOT there is no argument for `load`, `defaults` or a
+     * host APPLY behaving differently.
+     *
+     * Clamped rather than trusted, because a config from another build could
+     * name a layer this one does not have. Nothing is held at this point, so
+     * this is the one place assigning to `mode` outside actions_set_mode() is
+     * honest.
+     */
+    if (mode >= MODE_COUNT) {
+        mode = MODE_HID;
+    }
 }
 
 /* --- Task ----------------------------------------------------------------- */

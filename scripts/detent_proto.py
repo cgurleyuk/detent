@@ -148,6 +148,11 @@ MACRO_STEPS = _CFG["MACRO_STEPS"]
 SIZEOF_MACRO_STEP = _CFG["SIZEOF_MACRO_STEP"]
 SLOT_NONE = _CFG["CONFIG_SLOT_NONE"]
 MODE_CYCLE = _CFG["MODE_CYCLE"]
+# ACTION_SLOT's sentinels. SLOT_NEXT is 255, the same number as SLOT_NONE above,
+# which is a collision of two unrelated namespaces and not a shared meaning.
+SLOT_NEXT = _CFG["SLOT_NEXT"]
+SLOT_PREV = _CFG["SLOT_PREV"]
+STORAGE_SLOTS = _STORAGE["STORAGE_SLOTS"]
 STORAGE_NAME_LEN = _STORAGE["STORAGE_NAME_LEN"]
 
 # Field offsets within detent_config_t.
@@ -200,6 +205,7 @@ ACTION_NAMES = {
     ACTION["MIDI_NOTE"]: "note",
     ACTION["MIDI_CC"]: "cc",
     ACTION["MODE"]: "mode",
+    ACTION["SLOT"]: "slot",
 }
 
 # The four verbs that erase and program a flash sector. Each stalls the device
@@ -506,6 +512,17 @@ def parse_action(tokens):
         if args[0].lower() == "cycle":
             return (ACTION["MODE"], MODE_CYCLE, 0)
         return (ACTION["MODE"], parse_number(args[0], MODE_COUNT - 1), 0)
+    if verb == "slot":
+        if len(args) != 1:
+            arity("slot <slot>   or   slot next|prev")
+        # Both words before the number, the way `cycle` is: the sentinels are
+        # 254 and 255, past what parse_number's bound would let through.
+        word = args[0].lower()
+        if word == "next":
+            return (ACTION["SLOT"], SLOT_NEXT, 0)
+        if word == "prev":
+            return (ACTION["SLOT"], SLOT_PREV, 0)
+        return (ACTION["SLOT"], parse_number(args[0], STORAGE_SLOTS - 1), 0)
     raise ValueError(f"unknown action '{verb}'")
 
 
@@ -527,6 +544,12 @@ def format_action(cell):
         return f"cc    {arg8} {arg16}"
     if kind == ACTION["MODE"]:
         return "mode  cycle" if arg8 == MODE_CYCLE else f"mode  {arg8}"
+    if kind == ACTION["SLOT"]:
+        if arg8 == SLOT_NEXT:
+            return "slot  next"
+        if arg8 == SLOT_PREV:
+            return "slot  prev"
+        return f"slot  {arg8}"
     return f"type={kind} (unimplemented)"
 
 
@@ -843,6 +866,8 @@ def cmd_selftest(args, link):
          lambda b: b[:OFF_RESERVED] + b"\x01" + b[OFF_RESERVED + 1:], OFF_RESERVED),
         ("an unknown macro op",
          lambda b: b[:OFF_MACRO] + b"\x63" + b[OFF_MACRO + 1:], OFF_MACRO),
+        ("a profile slot past the end",
+         lambda b: set_cell(b, "key", 0, 0, (ACTION["SLOT"], STORAGE_SLOTS, 0)), OFF_KEY),
     ):
         def attempt(m=mutate):
             link.write_config(m(first))

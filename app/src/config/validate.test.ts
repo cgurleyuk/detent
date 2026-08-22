@@ -11,6 +11,9 @@ import {
   MODE_CYCLE,
   OFF,
   RESERVED_LEN,
+  SLOT_NEXT,
+  SLOT_PREV,
+  STORAGE_SLOTS,
 } from "../proto/constants";
 import { mockDefaultConfig } from "../proto/mock";
 import { cellOffset, macroOffset, setCell, setStep } from "./cells";
@@ -87,7 +90,7 @@ describe("validateConfig", () => {
     expect(validateConfig(config)).toBeNull();
   });
 
-  it("bounds macro slots, notes, CCs and modes", () => {
+  it("bounds macro slots, notes, CCs, modes and profile slots", () => {
     const cases: [string, Parameters<typeof setCell>[4]][] = [
       ["macro slot past the end", { type: ACTION.MACRO, arg8: MACRO_SLOTS, arg16: 0 }],
       ["note above 127", { type: ACTION.MIDI_NOTE, arg8: 0, arg16: 128 }],
@@ -95,6 +98,7 @@ describe("validateConfig", () => {
       ["cc number above 127", { type: ACTION.MIDI_CC, arg8: 128, arg16: 0 }],
       ["cc value above 127", { type: ACTION.MIDI_CC, arg8: 16, arg16: 128 }],
       ["mode past the end", { type: ACTION.MODE, arg8: MODE_COUNT, arg16: 0 }],
+      ["profile slot past the end", { type: ACTION.SLOT, arg8: STORAGE_SLOTS, arg16: 0 }],
     ];
     for (const [what, cell] of cases) {
       const config = good();
@@ -110,6 +114,14 @@ describe("validateConfig", () => {
     const config = good();
     setCell(config, "key", 0, 0, { type: ACTION.MODE, arg8: MODE_CYCLE, arg16: 0 });
     expect(validateConfig(config)).toBeNull();
+  });
+
+  it("accepts SLOT_NEXT and SLOT_PREV, which are not slot numbers", () => {
+    for (const sentinel of [SLOT_NEXT, SLOT_PREV]) {
+      const config = good();
+      setCell(config, "key", 0, 0, { type: ACTION.SLOT, arg8: sentinel, arg16: 0 });
+      expect(validateConfig(config), String(sentinel)).toBeNull();
+    }
   });
 
   it("checks the encoder tables too, not just the keys", () => {

@@ -97,10 +97,31 @@ enum action_type {
     /* arg8 = target mode, or MODE_CYCLE. Down edge only, latching. The high bit
      * of arg8 is left free for a momentary (hold-to-switch) variant. */
     ACTION_MODE = 6,
+
+    /* arg8 = target profile slot, or SLOT_NEXT / SLOT_PREV. Down edge only,
+     * latching. Loads the slot into the active config; the boot slot is left
+     * alone, so a power cycle still comes back where the directory says.
+     *
+     * Deliberately a load and never a `use`: pointing the boot slot at
+     * something erases the directory sector, which is ~50 ms with interrupts
+     * off, and this action fires with a key physically held by definition. */
+    ACTION_SLOT = 7,
 };
 
 /* ACTION_MODE arg8: advance to the next mode instead of naming one. */
 #define MODE_CYCLE 0xFFu
+
+/*
+ * ACTION_SLOT arg8: step to the adjacent slot instead of naming one, skipping
+ * the ones that hold nothing loadable. Both sit above any real slot, the way
+ * MODE_CYCLE sits above any real mode.
+ *
+ * SLOT_NEXT shares the value of CONFIG_SLOT_NONE below, which is a coincidence
+ * of two unrelated namespaces -- this is an arg8, that is an active_slot field
+ * value -- and not something to write ACT_SLOT(config_slot()) against.
+ */
+#define SLOT_NEXT 0xFFu
+#define SLOT_PREV 0xFEu
 
 typedef struct {
     uint8_t type;   /* enum action_type */
@@ -184,6 +205,7 @@ typedef struct {
 #define ACT_CONSUMER(usage) { .type = ACTION_CONSUMER, .arg16 = (usage) }
 #define ACT_MACRO(slot)     { .type = ACTION_MACRO, .arg8 = (slot) }
 #define ACT_MODE(m)         { .type = ACTION_MODE, .arg8 = (m) }
+#define ACT_SLOT(s)         { .type = ACTION_SLOT, .arg8 = (s) }
 #define ACT_NOTE(note)      { .type = ACTION_MIDI_NOTE, .arg16 = (note) }
 #define ACT_NOTE_VEL(v, note) \
     { .type = ACTION_MIDI_NOTE, .arg8 = (v), .arg16 = (note) }
@@ -244,6 +266,16 @@ bool config_load(uint8_t slot);
  * hold a valid config -- pointing the boot slot at nothing would silently
  * demote the device to compiled defaults on the next power cycle. */
 bool config_use(uint8_t slot);
+
+/* Load the next (dir > 0) or previous (dir < 0) slot that holds something this
+ * firmware can use, wrapping, and skipping the ones that do not. False when
+ * there is nothing else to go to -- which includes the case where the only
+ * loadable slot is the one already active, because reloading identical bytes
+ * would still release every held key for no change at all.
+ *
+ * From the compiled defaults there is no current slot, so the search starts at
+ * slot 0 going up and at the top slot going down. */
+bool config_step_slot(int dir);
 
 /* Which slot the active config came from, or CONFIG_SLOT_NONE when it came
  * from the compiled defaults. */
