@@ -295,6 +295,52 @@ answer, starting with the migration itself.
   `cfg->macro[s][n]`, so the compiler moved its stride for it — unlike
   `detent_proto.py`, which walked raw bytes with a literal 4 and had to be told
 
+Profile switching from a key (ACTION_SLOT):
+
+Nothing here has run against hardware. `./scripts/check.sh` is green -- both
+presets build, `constants.json` matches the headers, and the app is 197
+assertions and zero type errors -- but the mock cannot answer any of the
+questions below, because every one of them is about a config being swapped
+underneath a running scanner rather than about the wire.
+
+- **The round trip.** `bind 0 r3c3 slot next`, then `d`: the dump prints
+  `slot  next`, and that line pastes back after `bind 0 r3c3` unchanged. Same
+  for `slot prev` and `slot 2`, and the same three lines out of
+  `detent_proto.py dump`
+- **The feature itself:** one key walks 0 → 1 → 2 → 3 → 0, a key bound to
+  `slot 2` jumps straight there, and `slots`, `s` and `d` all agree afterwards.
+  The console prints one `slot -> ` line per switch, and *not* a second one
+  after a typed `load`
+- **Empty slots are skipped.** `erase 1`, then confirm `next` from slot 0 lands
+  on 2 rather than stopping
+- **One loadable slot is a no-op.** Erase all but one: `next` does nothing at
+  all -- no released keys, no console line, no glitch
+- **From the compiled defaults**, with `d` reporting "defaults", `next` lands on
+  the lowest valid slot and `prev` on the highest
+- **The held-key path**, which is the one the whole design turns on: hold a key
+  bound to `key`, press the slot key, release the first -- no stuck keycode.
+  Repeat in the MIDI layer with a note held, and again with a held CC, watching
+  for a sustain that never lifts
+- **Mid-macro:** fire a long macro, switch profile during it. The macro aborts
+  and no modifier is left down
+- **On a detent:** bind `next` to an encoder and spin it hard. One switch per
+  detent, and no phantom detent in the opposite direction when it stops -- the
+  `pending[i] > 0` re-test in `actions_task()` is what is being tested
+- **Mode preservation**, which changed for everyone and not just this action: in
+  the MIDI layer, switch to a profile whose `default_mode` is HID and confirm
+  the board stays in MIDI. Then confirm a typed `load`, a `defaults` and a host
+  APPLY all leave the layer alone too
+- **Timing.** Measure a switch. `storage_slot_peek()` CRCs the full 3288-byte
+  payload bitwise, `config_validate()` walks it again and the memcpy is a third
+  pass, so this is ~1-2 ms rather than the sub-millisecond a load looks like --
+  longer than the 1 ms matrix gate and four to eight encoder polls. Positions
+  are absolute so a skipped poll is recoverable, but confirm a hard flick across
+  a switch loses no detents. `storage.c`'s "only ever on an explicit save or
+  load" comment is now stale and should say so
+- **The app notices.** With the app connected, press the slot key: within a
+  second the banner names the slot the board moved to, rather than the write
+  path later reporting a generic drift
+
 ## Later (staged plan in roadmap.md)
 
 - Install picotool with libusb so `picotool load` / `reboot -f -u` work

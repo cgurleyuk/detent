@@ -227,7 +227,8 @@ The config stops being compiled in. Decisions, and why:
   player does not have that property: `macro_program()` hands back a pointer
   *into* the live config and walks it across many main-loop iterations. So a
   reload stops the player rather than trusting it, drops every latched binding,
-  and sounds every Note Off, before re-seeding the mode. Step 6 gets this for
+  and sounds every Note Off. (It re-seeded the mode from `default_mode` too,
+  until ACTION_SLOT below made that the wrong answer.) Step 6 gets this for
   free -- writing the active config is the same event as loading a slot.
 - **Writes refuse while input is live.** A held key, a down encoder switch or a
   playing macro means "busy", because the erase stalls the world for tens of
@@ -481,6 +482,81 @@ Costs, measured against the previous commit: +2768 bytes of flash (1024 of it
 the larger `const` default config, the rest `pico_rand`) and +2100 bytes of RAM
 (1024 the active config, 1024 the protocol staging buffer). The config is 3288
 of the 4080 bytes a slot's sector can hold.
+
+## Profile switching from a key (ACTION_SLOT)
+
+The board has had four profile slots since step 5, but the only way to change
+which one is running was a terminal or the app. `ACTION_SLOT = 7` binds
+`config_load()` to an input: either a named slot, or `next`/`prev` so that one
+key walks the ring.
+
+Decisions, and why:
+
+- **It costs no format bump.** Appending an enumerator leaves `action_t` at four
+  bytes and every offset where it was, which is exactly what `config.h`'s "never
+  renumber, only append" was written to buy. `CONFIG_VERSION` stays 3, so every
+  saved slot and every `.detent` backup survives -- the opposite of what the v3
+  bump above cost. The whole change is 704 bytes of flash and no RAM.
+- **This is not the config-model creep the roadmap warns about.** No new
+  concept, no new struct field, no layering. The device could already load a
+  profile; the only new thing is that an input can ask it to.
+- **A load, never a `use`.** Pointing the boot slot at something erases the
+  directory sector, ~50 ms with interrupts off, and this action fires with a key
+  physically held by definition -- that would strand a HID report mid-flight.
+  So the switch is RAM-only and a power cycle comes back where the directory
+  says. A sticky variant would have to be a console or host verb, where the
+  board can be known idle first.
+- **Two sentinels rather than a signed argument.** `SLOT_NEXT` and `SLOT_PREV`
+  sit above any real slot the way `MODE_CYCLE` sits above any real mode, so the
+  validator reads as one more `||` and the grammar stays two words rather than a
+  sign character. `SLOT_NEXT` collides numerically with `CONFIG_SLOT_NONE`; they
+  are an `arg8` and an `active_slot` field value and never meet.
+- **No `CONFIG_SLOTS`.** The bound is `STORAGE_SLOTS`, which `config.c` already
+  includes and already spells that way in `config_save()` and `config_load()`.
+  `config.h` cannot see it -- the include runs the other way -- but nothing in
+  `config.h` needs it, so a second name for 4 would have been pure drift risk.
+- **`next` and `prev` skip what will not load.** Empty and corrupt are one state
+  everywhere else in this tree, and a board with slots 0 and 2 written must not
+  dead-end on 1. Cheap, too: `slot_payload()` rejects an erased sector on three
+  header comparisons before it would CRC 4 KB of nothing.
+- **Stepping onto the slot already active is a no-op.** The bytes would be
+  identical but the reload is not free -- it still drops every held key and
+  every sounding note. That is the same early return `actions_set_mode()` makes
+  for `next == mode`. From the compiled defaults there is no current slot, so
+  the search starts at 0 going up and at the top going down.
+- **The mode is now preserved across a reload, not re-seeded.** This is the one
+  decision that reaches past the feature. `default_mode` was applied on every
+  `config_changed()`, which would mean a profile switch could drop the player
+  out of the MIDI layer mid-set; and once that is wrong for ACTION_SLOT there is
+  no argument for `load`, `defaults` or a host APPLY behaving differently.
+  `default_mode` is now what it says on the tin -- the mode the board *boots*
+  into. The value is still clamped on reload, in case a config from another
+  build names a layer this one does not have.
+- **The reload happens underneath its own caller, and that is left visible.**
+  `config_load()` memcpy's a whole config over the buffer `config_active()`
+  hands out, from inside `actions.c`'s dispatch switch. Nothing reads a stale
+  view -- `input_edge()` copies into `held[]` first and `arg8` is evaluated as
+  an argument -- but any other edge in the same 1 ms scan is then dispatched
+  under the incoming profile. That is the honest answer rather than a bug: the
+  new profile is in force from that instant, which is exactly what ACTION_MODE
+  already does to `mode`.
+- **The console polls rather than being told.** A switch that came from a key
+  would otherwise be silent, so `console_task()` compares `config_slot()` once
+  per iteration and prints on change. Not an `events_push()`: the ring belongs
+  to the scanners, and `actions.h` says so. `handle_line()` re-syncs the
+  comparison afterwards so `load` and `use` do not announce themselves twice.
+- **The app polls too, because the protocol will not push.** "No unsolicited
+  device frames ever" is a load-bearing invariant, so the only way to notice a
+  device-side switch is to ask. `refreshStatus()` had been written and never
+  called; it now runs once a second and treats a moved `active_slot` as drift,
+  naming the slot so the banner can say what happened instead of guessing at a
+  console edit. That poll is also the first caller in the app that fires on its
+  own schedule, so requests are serialized now -- `DetentClient` refuses a
+  second request while one is in flight, and a poll landing a millisecond before
+  a click would otherwise have failed the click.
+
+Costs, measured against the previous commit: +704 bytes of flash, no RAM. The
+config is still 3288 bytes and still version 3.
 
 ## Next milestones
 

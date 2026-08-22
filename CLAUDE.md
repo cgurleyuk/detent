@@ -69,7 +69,10 @@ Commands are line-based (Enter-terminated) and the console echoes what you type:
 `?` help, `s` state, `d` dump config, `m` cycle mode, `r` reset, `b` BOOTSEL;
 `slots`, `save [n]`, `load <n>`, `use <n>`, `name <n> <text>`, `erase <n>`,
 `defaults`; `set mode|ch|vel|ccrel <v>` and `bind <mode> <input> <spec>`. Edits
-are live immediately and lost on power-cycle until `save`.
+are live immediately and lost on power-cycle until `save`. A `<spec>` of
+`slot <n|next|prev>` binds profile switching to an input — the same thing `load`
+does, so it is RAM-only and leaves the boot slot alone; the console prints a
+`slot -> ` line whenever a key moves it.
 
 Host protocol: `./scripts/detent_proto.py hello|dump|bind|save|selftest` (needs
 `pip install hidapi`, and a udev rule on Linux — both in the script's docstring).
@@ -148,6 +151,10 @@ time (with the MIDI channel it used) so the release edge cannot disagree with
 the press, and runs the macro player. Mode changes go through
 `actions_set_mode()` and nowhere else — a switch has to release what the
 outgoing layer was holding: keys, sounding notes, and the owed 0 of any held CC.
+The mode **survives** a config reload rather than being re-seeded from
+`default_mode`, which is therefore the boot mode and nothing more: `ACTION_SLOT`
+would otherwise drop the player out of the MIDI layer mid-set, and `load`,
+`defaults` and a host APPLY have no reason to differ from it.
 
 `src/proto.c` is the protocol's policy, the way `config.c` is storage's. It is a
 second front end onto the same seam the console edits through, not a second path
@@ -164,7 +171,13 @@ pointer *into* the live config across main-loop iterations, so a reload has to
 stop it, and every latched binding and sounding note has to be released. That
 makes a reload survivable, not free — so every verb that moves the config
 (`apply`, `load`, `defaults`, and the flash verbs) refuses while anything is
-held, via `actions_input_idle()`.
+held, via `actions_input_idle()`. `ACTION_SLOT` is the one path that cannot ask
+that question — it fires with a key held by definition — and does not need to:
+it loads rather than writes, so there is no interrupts-off stall to strand a
+report, and `config_changed()` is exactly what makes the swap survivable. It
+does mean a config is memcpy'd over `config_active()`'s buffer from inside
+`actions.c`'s own dispatch, so any other edge in that scan lands on the incoming
+profile.
 
 ## The wire constants (`protocol/`)
 
