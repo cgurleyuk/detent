@@ -3,9 +3,9 @@
    * The board itself, drawn where the parts actually are: the 4x4 matrix with
    * both encoders above its two right-hand columns.
    *
-   * This is the middle pane and it never moves, so a given key is always in the
-   * same place on screen. That is the whole point of it -- the editor to its
-   * right changes with the section, the board does not.
+   * It appears on the Bindings page and nowhere else: it is a picture of the
+   * inputs you bind, and the other pages do not edit inputs. Within that page
+   * it never moves, so a given key is always in the same place on screen.
    *
    * Tiles carry a *short* summary, never the full `bind` spec. A spec is
    * variable-length and a tile that grows to fit one stops being a picture of
@@ -32,14 +32,11 @@
     selected?: { table: Table; index: number } | null;
     /** A cell the device objected to, from an ERR_INVALID fault. */
     faulted?: { table: Table; mode: number; index: number } | null;
-    /** Mark every input bound to this macro slot. The Macros section sets it,
-     *  so the board answers "which key fires the one I am editing?". */
-    markMacro?: number | null;
   }
 
   // $props() is how a Svelte 5 component declares its inputs. Svelte 4's
   // `export let` still parses but means something different now.
-  let { onpick, selected = null, faulted = null, markMacro = null }: Props = $props();
+  let { onpick, selected = null, faulted = null }: Props = $props();
 
   const config = $derived(session.working);
   const mode = $derived(session.viewMode);
@@ -99,11 +96,6 @@
     return faulted?.table === table && faulted.mode === mode && faulted.index === index;
   }
 
-  /** Bound to the macro the Macros section is editing. */
-  function isMarked(cell: Cell): boolean {
-    return markMacro !== null && cell.type === ACTION.MACRO && cell.arg8 === markMacro;
-  }
-
   /** The full spec, for the tooltip -- the tile itself stays short. */
   function tip(table: Table, index: number): string {
     return `${inputName(table, index)} — ${formatAction(cellAt(table, index))}`;
@@ -138,7 +130,6 @@
                   class="tile detent {s.family}"
                   class:selected={selected?.table === table && selected.index === e}
                   class:faulted={isFaulted(table, e)}
-                  class:marked={isMarked(cell)}
                   disabled={!onpick}
                   title="{label} — {tip(table, e)}"
                   onclick={() => onpick?.(table, e)}
@@ -160,7 +151,6 @@
             class="tile key {s.family}"
             class:selected={selected?.table === "key" && selected.index === i}
             class:faulted={isFaulted("key", i)}
-            class:marked={isMarked(cell)}
             disabled={!onpick}
             title={tip("key", i)}
             onclick={() => onpick?.("key", i)}
@@ -360,10 +350,6 @@
 
   .tile.detent.selected {
     background: var(--accent-dim);
-  }
-
-  .tile.marked {
-    border-color: var(--warn);
   }
 
   .tile.faulted {

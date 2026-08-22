@@ -13,13 +13,8 @@
   import { validateStep } from "../config/validate";
   import { session } from "../state.svelte";
 
-  interface Props {
-    /** Which slot is open. Bindable because App owns it -- the board pane
-     *  marks the keys bound to this macro, so it has to know which one. */
-    slot?: number;
-  }
-
-  let { slot = $bindable(0) }: Props = $props();
+  /** Which slot is open. Nothing outside this page cares which one. */
+  let slot = $state(0);
 
   const config = $derived(session.working);
   const steps = $derived.by((): Step[] => (config ? readMacro(config, slot) : []));
@@ -108,14 +103,14 @@
   <header>
     <h2>Macros</h2>
     <p class="muted">
-      {MACRO_SLOTS} slots of up to {MACRO_STEPS} steps. Any input bound to the open
-      slot is outlined on the board; pick one there to change what it fires.
+      {MACRO_SLOTS} slots of up to {MACRO_STEPS} steps. A macro runs its steps in
+      order; bind an input to one on the Bindings page to fire it.
     </p>
   </header>
 
   <div class="layout">
-    <!-- A row of chips rather than a column: this pane is beside the board, and
-         a 16-tall list would set the height of the whole page. -->
+    <!-- A row of chips rather than a column: a 16-tall list would set the
+         height of the whole page, and the page is wide enough for a row. -->
     <nav class="slots">
       {#each Array.from({ length: MACRO_SLOTS }, (_, i) => i) as i (i)}
         <button
@@ -271,7 +266,10 @@
 
   .slots {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+    /* A fixed sixteen rather than auto-fit: on a full-width page auto-fit
+       stretches each chip to something the size of a button it is not. */
+    grid-template-columns: repeat(16, minmax(44px, 1fr));
+    max-width: 760px;
     gap: 4px;
   }
 

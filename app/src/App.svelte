@@ -1,46 +1,39 @@
 <script lang="ts">
   /**
-   * Three panes, left to right: where you are, the board, and what you are
-   * editing.
+   * The shell: the connection bar, the four pages, and the write bar.
    *
-   * The board sits in the middle and stays there whichever section is open, so
-   * an input is always in the same place on screen and clicking one always
-   * means the same thing. Sections swap the right-hand pane only.
+   * Sections are tabs across the top rather than entries in a rail, because
+   * they are the top-level choice and picking one replaces the whole panel
+   * below. Only Bindings edits a single input, so only Bindings shows the board
+   * and the layer switcher -- the other three have no use for either.
    */
   import Backup from "./ui/Backup.svelte";
-  import BindingEditor from "./ui/BindingEditor.svelte";
+  import BindingsPage from "./ui/BindingsPage.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
-  import Keypad from "./ui/Keypad.svelte";
   import MacroEditor from "./ui/MacroEditor.svelte";
   import SlotManager from "./ui/SlotManager.svelte";
   import WriteBar from "./ui/WriteBar.svelte";
-  import { MODE_COUNT } from "./proto/constants";
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
 
   type Section = "bindings" | "macros" | "slots" | "backup";
-  const sections: { id: Section; label: string; hint: string }[] = [
-    { id: "bindings", label: "Bindings", hint: "what each input does" },
-    { id: "macros", label: "Macros", hint: "the sixteen macro slots" },
-    { id: "slots", label: "Slots", hint: "the four flash profiles" },
-    { id: "backup", label: "Backup", hint: "save and restore a config file" },
+  const sections: { id: Section; label: string }[] = [
+    { id: "bindings", label: "Bindings" },
+    { id: "macros", label: "Macros" },
+    { id: "slots", label: "Slots" },
+    { id: "backup", label: "Backup" },
   ];
 
   let section = $state<Section>("bindings");
 
-  /** Which input the editor is showing. Null until something is picked. */
+  /** Which input the editor is showing. Null until something is picked.
+   *
+   *  It lives here rather than in BindingsPage because switching tabs unmounts
+   *  that component -- a pick has to survive a glance at Macros. */
   let selected = $state<{ table: Table; index: number } | null>(null);
 
-  /** Which macro the Macros section is editing. It lives here rather than
-   *  inside MacroEditor because the board pane marks the keys bound to it. */
-  let macroSlot = $state(0);
-
-  const modes = Array.from({ length: MODE_COUNT }, (_, m) => m);
-
-  /** Clicking an input means "work on this input", whatever section is open. */
   function pick(table: Table, index: number): void {
     selected = { table, index };
-    section = "bindings";
   }
 
   // A cell the board objected to, so the grid can mark it. `locate()` turned
@@ -59,7 +52,7 @@
 
   $effect(() => {
     // A rejection is more useful with the offending cell already open, and on
-    // the section that shows it.
+    // the page that shows it.
     const where = session.fault?.where;
     if (where?.kind === "binding" && where.table !== undefined && where.index !== undefined) {
       section = "bindings";
@@ -74,65 +67,35 @@
 <DeviceBar />
 
 {#if session.status === "connected"}
-  <main class="app">
-    <nav class="rail">
-      <span class="cap">Sections</span>
+  <nav class="tabs">
+    <div class="tabs-inner">
       {#each sections as s (s.id)}
-        <button class:active={section === s.id} onclick={() => (section = s.id)} title={s.hint}>
+        <button class:active={section === s.id} onclick={() => (section = s.id)}>
           {s.label}
         </button>
       {/each}
+    </div>
+  </nav>
 
-      <span class="cap layer">Layer</span>
-      {#each modes as m (m)}
-        <button
-          class:active={session.viewMode === m}
-          onclick={() => (session.viewMode = m)}
-          title={m === 0 ? "the HID layer" : "the MIDI layer"}
-        >
-          mode {m}
-          {#if session.info?.activeMode === m}
-            <span class="live" title="the layer the board is in right now">●</span>
-          {/if}
-        </button>
-      {/each}
-    </nav>
-
-    <Keypad
-      onpick={pick}
-      {selected}
-      {faulted}
-      markMacro={section === "macros" ? macroSlot : null}
-    />
-
-    <div class="detail">
-      {#if section === "bindings"}
-        {#if selected}
-          <BindingEditor table={selected.table} index={selected.index} />
+  <main class="app">
+    {#if section === "bindings"}
+      <BindingsPage {selected} {faulted} onpick={pick} />
+    {:else}
+      <div class="page">
+        {#if section === "macros"}
+          <MacroEditor />
+        {:else if section === "slots"}
+          <SlotManager />
         {:else}
-          <aside class="placeholder">
-            <h2>Nothing picked</h2>
-            <p>
-              Choose a key or an encoder action on the board to change what it
-              does in this layer.
-            </p>
-          </aside>
+          <Backup />
         {/if}
-      {:else if section === "macros"}
-        <MacroEditor bind:slot={macroSlot} />
-      {:else if section === "slots"}
-        <SlotManager />
-      {:else}
-        <Backup />
-      {/if}
-    </div>
+      </div>
+    {/if}
 
-    <div class="write">
-      <WriteBar />
-    </div>
+    <WriteBar />
   </main>
 {:else}
-  <main class="app empty-shell">
+  <main class="app">
     <div class="empty">
       <h1>Configure your detent</h1>
       <p>
@@ -153,110 +116,53 @@
     max-width: 1320px;
     margin: 0 auto;
     padding: 16px 16px 32px;
-
-    /*
-     * Rail, board, editor. The board's column is bounded at both ends so it
-     * keeps its shape -- it is a picture of a physical object, and letting it
-     * stretch with the window is what made everything look out of true.
-     */
-    display: grid;
-    grid-template-columns: 168px minmax(340px, 420px) minmax(380px, 1fr);
-    gap: 16px;
-    align-items: start;
-  }
-
-  .empty-shell {
-    display: block;
-  }
-
-  .write {
-    grid-column: 1 / -1;
-  }
-
-  .rail {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    position: sticky;
-    top: 16px;
+    gap: 16px;
   }
 
-  .cap {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--muted);
-    padding: 0 8px 6px;
+  /*
+   * Full-bleed like the connection bar above it, so the two read as one piece
+   * of chrome; the inner wrapper is what lines the tabs up with the page.
+   */
+  .tabs {
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
   }
 
-  .cap.layer {
-    padding-top: 18px;
+  .tabs-inner {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 0 16px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
   }
 
-  .rail button {
-    text-align: left;
+  /* Underlined rather than filled: these are pages, not another list of
+     buttons, and the filled pill is what the layer rail uses. */
+  .tabs button {
     background: none;
-    border-color: transparent;
-    padding: 7px 10px;
-  }
-
-  .rail button:hover:not(:disabled) {
-    background: var(--panel);
-  }
-
-  .rail button.active {
-    background: var(--accent-dim);
-    border-color: var(--accent);
-  }
-
-  .live {
-    color: var(--ok);
-    font-size: 9px;
-    vertical-align: middle;
-  }
-
-  .detail {
-    min-width: 0;
-  }
-
-  .placeholder {
-    background: var(--panel);
-    border: 1px dashed var(--line);
-    border-radius: var(--radius);
-    padding: 16px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    padding: 10px 14px;
     color: var(--muted);
   }
 
-  .placeholder h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+  .tabs button:hover:not(:disabled) {
     color: var(--text);
   }
 
-  .placeholder p {
-    margin: 0;
-    font-size: 12px;
-    max-width: 40ch;
+  .tabs button.active {
+    color: var(--text);
+    border-bottom-color: var(--accent);
   }
 
-  /* Narrow windows: the rail lies down and the two panes stack under it. */
-  @media (max-width: 1000px) {
-    .app {
-      grid-template-columns: minmax(0, 1fr);
-    }
-
-    .rail {
-      position: static;
-      flex-direction: row;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .cap,
-    .cap.layer {
-      padding: 0 4px 0 0;
-    }
+  /* The three pages that are a single card. A slots table or a macro step row
+     is no more readable at 1320px, and the left edge stays under the tabs. */
+  .page {
+    max-width: 1000px;
   }
 
   .empty {
