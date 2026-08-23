@@ -19,6 +19,8 @@
 
 import {
   ACTION,
+  BOARD,
+  BOARD_NAME,
   CHUNKS,
   CMD,
   CONFIG_MAGIC,
@@ -28,6 +30,7 @@ import {
   ENC_COUNT,
   FRAME_SIZE,
   INFO_OFF,
+  INFO_SIZE,
   MACRO_OP,
   MACRO_SLOTS,
   MACRO_STEPS,
@@ -76,34 +79,35 @@ export function mockDefaultConfig(): Uint8Array {
   const hexDigitKeycode = (n: number): number =>
     n === 0 ? 0x27 : n < 10 ? 0x1e + (n - 1) : 0x04 + (n - 10);
 
+  // The last key cycles the mode, in both layers -- otherwise MIDI mode has no
+  // way back on a board with no shaft switches (CAP.ENC_SW), which is what the
+  // firmware's own table does and why. The macro is left unbound as a result.
   for (let i = 0; i < CONFIG_KEYS; i++) {
     if (i < CONFIG_KEYS - 1) {
       setCell(config, "key", 0, i, cell(ACTION.KEY, 0, hexDigitKeycode(i)));
+      setCell(config, "key", 1, i, cell(ACTION.MIDI_NOTE, 0, 48 + i)); // chromatic from C3
     } else {
-      setCell(config, "key", 0, i, cell(ACTION.MACRO, 0)); // the last key fires macro 0
+      for (let mode = 0; mode < MODE_COUNT; mode++) {
+        setCell(config, "key", mode, i, cell(ACTION.MODE, MODE_CYCLE));
+      }
     }
-    setCell(config, "key", 1, i, cell(ACTION.MIDI_NOTE, 0, 48 + i)); // chromatic from C3
   }
 
-  // Consumer usages: volume up/down, mute, next/previous track.
+  // Consumer usages: volume up/down, next/previous track.
   setCell(config, "cw", 0, 0, cell(ACTION.CONSUMER, 0, 0xe9));
   setCell(config, "ccw", 0, 0, cell(ACTION.CONSUMER, 0, 0xea));
-  setCell(config, "sw", 0, 0, cell(ACTION.CONSUMER, 0, 0xe2));
   setCell(config, "cw", 0, 1, cell(ACTION.CONSUMER, 0, 0xb5));
   setCell(config, "ccw", 0, 1, cell(ACTION.CONSUMER, 0, 0xb6));
 
-  // Encoders as CC in MIDI mode; a shaft switch as sustain.
+  // Encoders as CC in MIDI mode.
   setCell(config, "cw", 1, 0, cell(ACTION.MIDI_CC, 16, 2));
   setCell(config, "ccw", 1, 0, cell(ACTION.MIDI_CC, 16, 2));
   setCell(config, "cw", 1, 1, cell(ACTION.MIDI_CC, 17, 2));
   setCell(config, "ccw", 1, 1, cell(ACTION.MIDI_CC, 17, 2));
-  setCell(config, "sw", 1, 0, cell(ACTION.MIDI_CC, 64, 127));
 
-  // Encoder 1's switch flips modes, in both layers -- otherwise MIDI mode has
-  // no way back.
-  for (let mode = 0; mode < MODE_COUNT && ENC_COUNT > 1; mode++) {
-    setCell(config, "sw", mode, 1, cell(ACTION.MODE, MODE_CYCLE));
-  }
+  // The `sw` table stays entirely unbound: it is real config bytes on every
+  // board (removing it would move every offset after it) and hardware on none
+  // of them yet. `caps` on the mock device is what says so.
 
   // Macro 0 types "detent", then waits a random 200-600 ms and types "!" --
   // the wait is there so the editor has a random range to show with no board
@@ -153,6 +157,13 @@ export class MockDevice implements Transport {
   /** False makes every flash verb refuse with ERR_STORAGE, the way a firmware
    *  image grown into the config region does. */
   storageOk = true;
+
+  /** Which board this pretends to be, and what is populated on it. Settable so
+   *  a test can drive the UI against a board with shaft switches -- rev A has
+   *  none, and the `sw` bindings exist in its config regardless. */
+  boardModel: number = BOARD.DETENT_REV_A;
+  boardCaps = 0;
+  boardName = BOARD_NAME;
 
   /** Every request this device has been sent, for tests that assert on traffic
    *  rather than on results. */
@@ -498,7 +509,7 @@ export class MockDevice implements Transport {
   /* --- Payloads ----------------------------------------------------------- */
 
   #info(): Uint8Array {
-    const data = new Uint8Array(32);
+    const data = new Uint8Array(INFO_SIZE);
     const view = new DataView(data.buffer);
     view.setUint16(INFO_OFF.proto_version, PROTO_VERSION, true);
     view.setUint16(INFO_OFF.config_version, CONFIG_VERSION, true);
@@ -518,6 +529,14 @@ export class MockDevice implements Transport {
     view.setUint8(INFO_OFF.xfer_state, this.#state);
     view.setUint16(INFO_OFF.rx_dropped, this.#rxDropped, true);
     data.set(this.#boardId, INFO_OFF.board_id);
+
+    // What board this pretends to be. Configurable rather than hardcoded so a
+    // test can drive the UI's response to a board that does have shaft
+    // switches without there being such a board to plug in.
+    view.setUint8(INFO_OFF.board_model, this.boardModel);
+    view.setUint8(INFO_OFF.board_caps, this.boardCaps);
+    const name = new TextEncoder().encode(this.boardName);
+    data.set(name.subarray(0, INFO_OFF.board_name_len), INFO_OFF.board_name);
     return data;
   }
 

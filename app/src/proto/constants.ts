@@ -38,6 +38,43 @@ export const USAGE_PAGE = C.usb.USBD_RAWHID_USAGE_PAGE;
 export const USAGE = C.usb.USBD_RAWHID_USAGE;
 export const RAWHID_INTERFACE = C.usb.USBD_ITF_RAWHID;
 
+/* --- The board ------------------------------------------------------------- */
+
+/**
+ * What board this bundle was generated against, and what is populated on it.
+ *
+ * Read these to know what the app was *built* for. To know what is on the end
+ * of the cable, read `DeviceInfo.boardModel` / `.boardCaps` from the HELLO
+ * handshake -- a bundle and a board can disagree, and the board wins.
+ *
+ * Unlike everything else in this file, the geometry these describe is not
+ * universal: `CONFIG_KEYS` and `ENC_COUNT` size the binding tables, so a board
+ * with different geometry produces a different config layout and would need its
+ * own generated constants. See `protocol/README.md`.
+ */
+export const BOARD_MODEL = C.board.BOARD_MODEL;
+export const BOARD_NAME = C.board.BOARD_NAME;
+export const BOARD_HAS_ENC_SW = C.board.BOARD_HAS_ENC_SW;
+
+/** The known board models. Wire values: never renumber, only append. */
+export const BOARD = {
+  DETENT_REV_A: C.board.BOARD_MODEL_DETENT_REV_A,
+} as const;
+
+/**
+ * `proto_info_t.board_caps` bits: which optional inputs a board actually has.
+ *
+ * An unset bit means "not present", so a client that does not know a bit simply
+ * does not offer the feature. `ENC_SW` is the one that exists today: rev A is
+ * populated with switchless encoders and does not route the shaft switch pads,
+ * so its `enc_sw` binding table is real config bytes with no hardware behind
+ * them. The bytes stay on every board -- removing them would move every offset
+ * after them -- and this bit is what says whether to draw the control.
+ */
+export const CAP = {
+  ENC_SW: C.proto.PROTO_CAP_ENC_SW,
+} as const;
+
 /* --- Frames ---------------------------------------------------------------- */
 
 export const PROTO_VERSION = C.proto.PROTO_VERSION;

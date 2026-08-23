@@ -57,6 +57,41 @@ is now one command.
 2. `./scripts/gen_constants.sh > protocol/constants.json`
 3. Commit both together. `check.sh` fails if you commit only one.
 
+## One board at a time
+
+Most of `constants.json` is board-independent vocabulary — command numbers,
+action types, frame offsets. Two groups are not.
+
+`CONFIG_KEYS` and `ENC_COUNT` come from `firmware/src/board_pins.h` and size the
+binding tables, so **a board with different geometry produces a different config
+layout**: a different `sizeof(detent_config_t)`, and different offsets for
+everything after the key table. The `board` group names which board the rest of
+the file describes, so that is legible instead of being a silent mismatch:
+
+```json
+"board": {
+  "BOARD_MODEL": 1,
+  "BOARD_NAME": "detent rev A",
+  "BOARD_HAS_ENC_SW": 0,
+  "BOARD_MODEL_DETENT_REV_A": 1
+}
+```
+
+A client should read `board_model` and `board_caps` from `PROTO_CMD_HELLO`
+rather than from this file. The file says what the client was *built* against;
+the handshake says what is on the end of the cable, and the board wins.
+`detent_proto.py selftest` checks the two agree, because `hello()`'s four
+scalars cannot: two boards can share a config version and size and still
+disagree about what the bytes mean.
+
+Capabilities are the cheap axis and geometry is the expensive one.
+`BOARD_HAS_ENC_SW` costs nothing — the `enc_sw` cells exist in every config and
+`PROTO_CAP_ENC_SW` says whether anything can press them. A second geometry costs
+a constants file per board, plus clients that pick the right one from the
+handshake instead of importing it once at the top of the module. If that day
+comes, the cheaper answer is to freeze the tables at a maximum geometry and let
+`board_caps` describe what is populated — one layout, one file, forever.
+
 ## What is deliberately not generated
 
 The action and macro **grammar** — `parse_action` / `format_action`, the

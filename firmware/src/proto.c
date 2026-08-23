@@ -104,7 +104,14 @@ static void fill_info(proto_frame_t *r) {
         .storage_ok = storage_available() ? 1u : 0u,
         .input_idle = actions_input_idle() ? 1u : 0u,
         .xfer_state = state,
+
+        .board_model = BOARD_MODEL,
+        .board_caps = (BOARD_HAS_ENC_SW ? PROTO_CAP_ENC_SW : 0u),
     };
+
+    /* Not strncpy: the field is NUL-padded rather than NUL-terminated, and the
+     * static_assert in proto.h has already established that the name fits. */
+    memcpy(info.board_name, BOARD_NAME, sizeof(BOARD_NAME));
 
     /* A directory that does not validate means slot 0, which is what
      * config_init() concluded at boot for the same reason. */

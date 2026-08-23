@@ -118,6 +118,22 @@ except OSError as exc:
 
 _USB, _PROTO, _CFG, _STORAGE, _ENUM = (
     _C["usb"], _C["proto"], _C["config"], _C["storage"], _C["enums"])
+_BOARD = _C["board"]
+
+INFO_OFF = _PROTO["info"]
+
+# Which board this checkout's constants describe. Everything else here is
+# board-independent wire vocabulary; the geometry under _CFG is not, because
+# CONFIG_KEYS and ENC_COUNT size the binding tables. Read board_model /
+# board_caps from hello() to learn what is actually on the end of the cable.
+BOARD_MODEL = _BOARD["BOARD_MODEL"]
+BOARD_NAME = _BOARD["BOARD_NAME"]
+
+# proto_info_t.board_caps: which optional inputs a board really has. An unset
+# bit means "not present". The enc_sw binding table exists in every config --
+# removing those bytes would move every offset after them -- so the config
+# cannot answer this and the handshake has to.
+CAP_ENC_SW = _PROTO["PROTO_CAP_ENC_SW"]
 
 VID, PID = _USB["USBD_VID"], _USB["USBD_PID"]
 
@@ -369,7 +385,7 @@ def decode_info(data):
      slot_count, boot_slot, active_slot,
      active_mode, storage_ok, input_idle, xfer_state,
      rx_dropped, _reserved) = struct.unpack_from("<HHHH12BHH", data)
-    return {
+    info = {
         "proto_version": proto_v, "config_version": cfg_v,
         "config_size": cfg_size, "frame_size": frame_size,
         "mode_count": mode_count, "key_count": key_count,
@@ -381,6 +397,21 @@ def decode_info(data):
         "rx_dropped": rx_dropped,
         "board_id": data[24:32].hex(),
     }
+
+    # The board description is appended past board_id, so a firmware built
+    # before it existed simply sends a shorter payload. Absent reads as an
+    # unknown model with no optional hardware, which is the safe assumption.
+    off, name_len = INFO_OFF["board_model"], INFO_OFF["board_name_len"]
+    if len(data) > off:
+        info["board_model"] = data[off]
+        info["board_caps"] = data[INFO_OFF["board_caps"]]
+        raw = data[INFO_OFF["board_name"]:INFO_OFF["board_name"] + name_len]
+        info["board_name"] = raw.split(b"\0")[0].decode("ascii", "replace")
+    else:
+        info["board_model"] = 0
+        info["board_caps"] = 0
+        info["board_name"] = ""
+    return info
 
 
 def decode_slot(data):
@@ -636,10 +667,14 @@ def cmd_list(args):
 def print_info(info):
     print(f"protocol v{info['proto_version']}, config v{info['config_version']}, "
           f"{info['config_size']} bytes in {CHUNKS} chunks")
-    print(f"board {info['board_id']}")
+    print(f"board {info['board_id']} -- {info['board_name'] or 'unknown model'} "
+          f"(model {info['board_model']})")
     print(f"geometry: {info['key_count']} keys, {info['enc_count']} encoders, "
           f"{info['mode_count']} modes, "
           f"{info['macro_slots']}x{info['macro_steps']} macro steps")
+    # Room for vs. present. The enc_sw cells exist either way.
+    print("encoder shaft switches: "
+          + ("yes" if info["board_caps"] & CAP_ENC_SW else "no (enc_sw is config only)"))
     active = ("defaults" if info["active_slot"] == SLOT_NONE
               else f"slot {info['active_slot']}")
     print(f"active: {active}, mode {info['active_mode']}, "
@@ -803,6 +838,17 @@ def cmd_selftest(args, link):
     print("handshake")
     info = link.hello()
     c.check("versions and sizes agree", True)
+    # The board this checkout describes has to be the board on the cable: the
+    # geometry in constants.json sizes the binding tables, so talking to a
+    # different model means every offset below is being read into the wrong
+    # struct. hello() cannot catch that -- sizeof would have to differ -- so
+    # check the model explicitly.
+    c.check("board model matches this checkout",
+            info["board_model"] == BOARD_MODEL,
+            f"built for {BOARD_NAME} (model {BOARD_MODEL}), found "
+            f"{info['board_name'] or 'unknown'} (model {info['board_model']})")
+    c.check("shaft switches agree with the build",
+            bool(info["board_caps"] & CAP_ENC_SW) == bool(_BOARD["BOARD_HAS_ENC_SW"]))
     c.check("storage is available", info["storage_ok"] == 1,
             "the firmware image reaches into the config region")
     if not c.check("no input is held", info["input_idle"] == 1,

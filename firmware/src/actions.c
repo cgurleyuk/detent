@@ -32,7 +32,12 @@
 #define MACRO_SLOT_INLINE 0xFFu
 
 /* Held inputs: one per matrix key, plus one per encoder shaft switch. Same
- * numbering as hid.c's live slots. */
+ * numbering as hid.c's live slots.
+ *
+ * Sized for the switches whether or not this board has them (BOARD_HAS_ENC_SW).
+ * The numbering is a contract with hid.c and midi.c, and it is worth more kept
+ * identical across boards than it costs in the handful of bytes a switchless
+ * board never touches. */
 #define HELD_SLOTS (CONFIG_KEYS + ENC_COUNT)
 
 typedef struct {
@@ -64,7 +69,9 @@ static uint8_t held_ch[HELD_SLOTS];
 
 static uint16_t last_keys;
 static int32_t last_pos[ENC_COUNT];
+#if BOARD_HAS_ENC_SW
 static bool last_sw[ENC_COUNT];
+#endif
 static int32_t pending[ENC_COUNT]; /* unserviced detents, CW positive */
 
 /*
@@ -510,7 +517,9 @@ void actions_init(void) {
 
     for (uint i = 0; i < ENC_COUNT; i++) {
         last_pos[i] = encoder_position((uint8_t)i);
+#if BOARD_HAS_ENC_SW
         last_sw[i] = encoder_switch((uint8_t)i);
+#endif
         pending[i] = 0;
     }
 
@@ -538,12 +547,14 @@ void actions_task(void) {
     }
 
     for (uint i = 0; i < ENC_COUNT; i++) {
+#if BOARD_HAS_ENC_SW
         /* Shaft switch: a held input, so the same path as a matrix key. */
         bool sw = encoder_switch((uint8_t)i);
         if (sw != last_sw[i]) {
             last_sw[i] = sw;
             input_edge((uint8_t)(CONFIG_KEYS + i), &cfg->enc_sw[mode][i], sw);
         }
+#endif
 
         /* Rotation. Absolute positions diffed into a clamped pending count. */
         int32_t pos = encoder_position((uint8_t)i);
@@ -583,11 +594,13 @@ bool actions_input_idle(void) {
     if (matrix_state() || player.active) {
         return false;
     }
+#if BOARD_HAS_ENC_SW
     for (uint i = 0; i < ENC_COUNT; i++) {
         if (encoder_switch((uint8_t)i)) {
             return false;
         }
     }
+#endif
     return true;
 }
 

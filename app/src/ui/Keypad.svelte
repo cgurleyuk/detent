@@ -43,11 +43,25 @@
 
   const keys = Array.from({ length: CONFIG_KEYS }, (_, i) => i);
   const encoders = Array.from({ length: ENC_COUNT }, (_, e) => e);
-  const encoderTables: { table: Table; glyph: string; label: string }[] = [
-    { table: "ccw", glyph: "↺", label: "turn left" },
-    { table: "sw", glyph: "●", label: "press" },
-    { table: "cw", glyph: "↻", label: "turn right" },
-  ];
+
+  /*
+   * The press row is drawn only on a board that has shaft switches. rev A is
+   * populated with switchless encoders and does not route the pads, so the
+   * `sw` cells are config bytes with no hardware behind them -- and a tile you
+   * can bind but nobody can press is worse than no tile.
+   *
+   * Note the cells still exist and `cells.ts` still knows about them: the
+   * bytes are part of the config format on every board, `validate.ts` walks
+   * them, and `locate()` has to resolve a fault that lands there. This is the
+   * affordance going away, not the data.
+   */
+  const encoderTables: { table: Table; glyph: string; label: string }[] = $derived(
+    [
+      { table: "ccw" as Table, glyph: "↺", label: "turn left" },
+      { table: "sw" as Table, glyph: "●", label: "press" },
+      { table: "cw" as Table, glyph: "↻", label: "turn right" },
+    ].filter((t) => t.table !== "sw" || session.hasEncSw),
+  );
 
   /** A tile's two short lines: what kind of thing it is, and what it is. */
   function summary(cell: Cell): { kind: string; detail: string; family: string } {

@@ -23,13 +23,24 @@
  * That is not nostalgia for the bring-up firmware: the hardware checklist in
  * ai/tasks.md is still open, and "key rXcY types digit (row*4+col)" is the test
  * that finds a swapped row or a ghosting diode. Retire it once the matrix is
- * trusted. r3c3 is the odd one out and fires a macro, because a step that
- * claims macros work should be visible without a config editor.
+ * trusted.
+ *
+ * r3c3 is the odd one out and cycles the mode, in *both* layers. It has to be a
+ * key: enc1's shaft switch used to be the toggle, and on a board with no shaft
+ * switches (BOARD_HAS_ENC_SW) that would leave the console's `m` and a host
+ * config write as the only ways out of the MIDI layer -- a keypad you cannot
+ * get back to typing on without a terminal. Same cell in both layers so the
+ * toggle does not move under your finger.
+ *
+ * It costs the macro its default binding: macro 0 still exists in the pool and
+ * `bind 0 rNcN macro 0` still reaches it, but nothing fires it out of the box.
+ * A mode you cannot leave is worse than a demo you have to ask for.
  *
  * Mode 1 (MIDI) plays a chromatic run from C3, and the encoders drive two CCs.
  * Chromatic rather than a scale because it is a test before it is an
  * instrument: every key should be one semitone above the last, so a wrong note
- * is audible rather than merely tasteless.
+ * is audible rather than merely tasteless. It stops at note 62 rather than 63,
+ * because r3c3 is the way back.
  */
 static const detent_config_t default_config = {
     .magic = CONFIG_MAGIC,
@@ -52,7 +63,7 @@ static const detent_config_t default_config = {
             ACT_KEY(0, HID_KEY_8), ACT_KEY(0, HID_KEY_9),
             ACT_KEY(0, HID_KEY_A), ACT_KEY(0, HID_KEY_B),
             ACT_KEY(0, HID_KEY_C), ACT_KEY(0, HID_KEY_D),
-            ACT_KEY(0, HID_KEY_E), ACT_MACRO(0),
+            ACT_KEY(0, HID_KEY_E), ACT_MODE(MODE_CYCLE),
         },
         /* MIDI note 48 is C3 (C2 in the octave numbering some DAWs use --
          * every vendor disagrees, the number on the wire does not). */
@@ -60,7 +71,7 @@ static const detent_config_t default_config = {
             ACT_NOTE(48), ACT_NOTE(49), ACT_NOTE(50), ACT_NOTE(51),
             ACT_NOTE(52), ACT_NOTE(53), ACT_NOTE(54), ACT_NOTE(55),
             ACT_NOTE(56), ACT_NOTE(57), ACT_NOTE(58), ACT_NOTE(59),
-            ACT_NOTE(60), ACT_NOTE(61), ACT_NOTE(62), ACT_NOTE(63),
+            ACT_NOTE(60), ACT_NOTE(61), ACT_NOTE(62), ACT_MODE(MODE_CYCLE),
         },
     },
 
@@ -87,26 +98,21 @@ static const detent_config_t default_config = {
         [MODE_MIDI] = { ACT_CC(16, 1), ACT_CC(17, 1) },
     },
     /*
-     * Whether these switches are even populated is unverified (ai/tasks.md).
-     * Binding them is safe either way: encoder.c pulls the pins up and reads
-     * them active-low, so an absent switch simply never presses -- and if they
-     * do exist, this is the test that says so.
+     * The shaft switches are not populated on rev A: switchless encoders in the
+     * EC11 footprint, and the switch pads are not routed anywhere. So these
+     * cells are unbound -- not because the bytes went away (they did not, and
+     * see board_pins.h for why deleting them would cost a format migration for
+     * a feature the next board probably wants) but because a default that
+     * pretends there is hardware to press is a lie in every dump.
      *
-     * enc1's switch is the mode toggle in both modes, so a flip needs no
-     * terminal. If those switches turn out not to exist, the console's `m` is
-     * the only way to change mode until step 6 makes the config editable.
+     * What was here on the assumption they existed: mute and MODE_CYCLE in
+     * HID, sustain (CC 64, held, 127 down / 0 up) and MODE_CYCLE in MIDI. Put
+     * it back verbatim on a board that defines BOARD_HAS_ENC_SW -- and move the
+     * mode toggle off r3c3 then, or leave it in both places.
      */
     .enc_sw = {
-        [MODE_HID] = {
-            ACT_CONSUMER(HID_USAGE_CONSUMER_MUTE),
-            ACT_MODE(MODE_CYCLE),
-        },
-        /* CC 64 is Sustain, and a held CC sends 127 down / 0 up -- exactly the
-         * pedal semantics, from a shaft switch. */
-        [MODE_MIDI] = {
-            ACT_CC(64, 127),
-            ACT_MODE(MODE_CYCLE),
-        },
+        [MODE_HID] = { ACT_NONE, ACT_NONE },
+        [MODE_MIDI] = { ACT_NONE, ACT_NONE },
     },
 
     .macro = {

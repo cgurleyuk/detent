@@ -108,10 +108,35 @@ int main(void)
     NUM(4, USBD_ITF_MAX);
     group_close(2);
 
+    /* --- The board -------------------------------------------------------- */
+
+    /*
+     * Which board this file describes, and what is populated on it.
+     *
+     * Every other group here is board-independent wire *vocabulary*; this one
+     * and the geometry under "config" are not -- CONFIG_KEYS and ENC_COUNT come
+     * from board_pins.h and size the binding tables, so a board with different
+     * geometry produces a different config layout and needs its own constants
+     * file. Naming the board here is what makes that legible instead of a
+     * silent mismatch. See protocol/README.md.
+     *
+     * A client should still take board_model and board_caps from PROTO_CMD_HELLO
+     * rather than from this file: the file says what the app was built against,
+     * the handshake says what is on the end of the cable.
+     */
+    group_open(2, "board");
+    NUM(4, BOARD_MODEL);
+    field_str(4, "BOARD_NAME", BOARD_NAME);
+    NUM(4, BOARD_HAS_ENC_SW);
+    /* The vocabulary, so a client can name a model it is not built against. */
+    NUM(4, BOARD_MODEL_DETENT_REV_A);
+    group_close(2);
+
     /* --- The protocol ----------------------------------------------------- */
 
     group_open(2, "proto");
     NUM(4, PROTO_VERSION);
+    NUM(4, PROTO_CAP_ENC_SW);
     NUM(4, PROTO_FRAME_SIZE);
     NUM(4, PROTO_HEADER_SIZE);
     NUM(4, PROTO_DATA_SIZE);
@@ -153,6 +178,10 @@ int main(void)
     OFF(6, "reserved", proto_info_t, reserved);
     OFF(6, "board_id", proto_info_t, board_id);
     MEMBER_SIZE(6, "board_id_len", proto_info_t, board_id);
+    OFF(6, "board_model", proto_info_t, board_model);
+    OFF(6, "board_caps", proto_info_t, board_caps);
+    OFF(6, "board_name", proto_info_t, board_name);
+    MEMBER_SIZE(6, "board_name_len", proto_info_t, board_name);
     group_close(4);
 
     group_open(4, "slot");

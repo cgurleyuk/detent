@@ -14,14 +14,21 @@
     "USBD_ITF_RAWHID": 6,
     "USBD_ITF_MAX": 7
   },
+  "board": {
+    "BOARD_MODEL": 1,
+    "BOARD_NAME": "detent rev A",
+    "BOARD_HAS_ENC_SW": 0,
+    "BOARD_MODEL_DETENT_REV_A": 1
+  },
   "proto": {
     "PROTO_VERSION": 1,
+    "PROTO_CAP_ENC_SW": 1,
     "PROTO_FRAME_SIZE": 64,
     "PROTO_HEADER_SIZE": 8,
     "PROTO_DATA_SIZE": 56,
     "PROTO_CHUNKS": 59,
     "SIZEOF_FRAME": 64,
-    "SIZEOF_INFO": 32,
+    "SIZEOF_INFO": 50,
     "SIZEOF_SLOT": 28,
     "frame": {
       "cmd": 0,
@@ -52,7 +59,11 @@
       "rx_dropped": 20,
       "reserved": 22,
       "board_id": 24,
-      "board_id_len": 8
+      "board_id_len": 8,
+      "board_model": 32,
+      "board_caps": 33,
+      "board_name": 34,
+      "board_name_len": 16
     },
     "slot": {
       "slot": 0,

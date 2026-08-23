@@ -116,8 +116,27 @@ low-priority interrupt. *Our* code still never runs in interrupt context.
 
 Hardware description lives in exactly two places: `boards/detent.h` (flash,
 platform — consumed by the SDK before `project()`) and `src/board_pins.h` (pins,
-timing). USB identity lives in `src/usb_descriptors.c` (descriptors) and
-`src/detent_tusb_config.h` (TinyUSB config).
+timing, and **which board this is**). USB identity lives in
+`src/usb_descriptors.c` (descriptors) and `src/detent_tusb_config.h` (TinyUSB
+config).
+
+`board_pins.h` is also where boards differ. `BOARD_MODEL` / `BOARD_NAME` name
+the board and `BOARD_HAS_*` say what is populated on it; both go out in
+`proto_info_t` so a host draws the board in front of it. The live example is
+`BOARD_HAS_ENC_SW`, which is 0 on rev A: switchless encoders in the EC11
+footprint, switch pads unrouted. The **config keeps its `enc_sw` table anyway**
+— deleting 16 bytes at offset 168 moves the settings block, the reserved bytes
+and the whole macro pool, which is a format bump and a migration paid to remove
+something the next board probably wants back. So the bytes stay, the console
+still dumps and binds them (`d` has to stay a complete, re-typable picture), and
+`PROTO_CAP_ENC_SW` is what tells the app not to draw a control nobody can press.
+Note the asymmetry that makes this necessary: `ENC_COUNT` says how many
+encoders the config has *room* for, never how many have switches.
+
+Capabilities are the cheap axis of a second board; geometry is the expensive
+one. `CONFIG_KEYS` and `ENC_COUNT` size the binding tables, so different
+geometry means a different config layout and a per-board `constants.json` —
+see `protocol/README.md`.
 
 Behavior lives in `src/config.c` — the compiled default table (one per binding
 layer, and the only place to edit to change what a key does *by default*), plus
@@ -155,6 +174,12 @@ The mode **survives** a config reload rather than being re-seeded from
 `default_mode`, which is therefore the boot mode and nothing more: `ACTION_SLOT`
 would otherwise drop the player out of the MIDI layer mid-set, and `load`,
 `defaults` and a host APPLY have no reason to differ from it.
+
+`proto_info_t` grows by appending past `board_id`, never by inserting: a host
+built against the older layout then reads every field it knew at the offset it
+knew it at, which is why the board description cost no `PROTO_VERSION` bump. A
+client must treat a short payload as "unknown model, nothing optional" rather
+than throwing.
 
 `src/proto.c` is the protocol's policy, the way `config.c` is storage's. It is a
 second front end onto the same seam the console edits through, not a second path
@@ -227,6 +252,15 @@ buildable with no JavaScript toolchain.
   getting it wrong means an `ERR_INVALID` highlights the wrong cell. `Step`'s
   `arg16b` is optional and absent means zero, matching `MS_TAP` and friends on
   the firmware side.
+- **The board says what to draw, not the config.** `session.hasEncSw` reads
+  `board_caps` from the handshake, falling back to `BOARD_HAS_ENC_SW` when
+  nothing is connected so that editing a backup offline still draws the right
+  board. `Keypad` hides the press row on that, but `cells.ts` keeps `sw` in
+  `TABLES` and in `locate()` — the bytes are still there, `validate.ts` still
+  walks them, and an `ERR_INVALID` that lands at 168..183 has to resolve. This
+  is the affordance going away, not the data: a config that carries `sw`
+  bindings is still read, still written back untouched, and still reachable
+  from the console's `bind`.
 - **`$state.raw` for the config buffers, not `$state`.** Every edit copies,
   patches and reassigns; the reassignment is what the UI reacts to. In-place
   mutation would notify nothing.

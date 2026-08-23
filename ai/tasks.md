@@ -71,10 +71,33 @@ room for the desktop app.
     edits. An `ERR_INVALID` offset is inverted back through `cellOffset()` to
     highlight the exact cell
 
+- Board identity, and rev A losing its shaft switches. The question left open
+  below is answered: **rev A does not have them.** The encoders populated are
+  switchless in the EC11 footprint and the board never routed the switch pads,
+  so GPIO 10 and 13 are unconnected. What that cost:
+  - `board_pins.h` gained `BOARD_MODEL` / `BOARD_NAME` / `BOARD_HAS_ENC_SW` and
+    lost the two SW pin numbers. `encoder.c` compiles the debounce out entirely
+    and `encoder_switch()` does not exist on a switchless board, so no caller
+    can silently read "up" forever
+  - **The `enc_sw` cells stayed.** Removing 16 bytes at offset 168 moves the
+    settings block, the reserved bytes and the macro pool: a config v4 and a
+    migration, paid to delete something rev B probably wants back. The console
+    still dumps and binds them
+  - `proto_info_t` gained `board_model`, `board_caps` (`PROTO_CAP_ENC_SW`) and
+    `board_name`, appended past `board_id` so nothing moved and
+    `PROTO_VERSION` did not bump. A short payload reads as "unknown model,
+    nothing optional"
+  - The defaults moved the mode toggle onto `r3c3` in **both** layers. It had
+    been enc1's switch, which on this hardware would have left the console's
+    `m` as the only way out of the MIDI layer. Macro 0 lost its default binding
+    to make room
+  - The app hides the press row on `board_caps`, and says so when a config
+    carries `sw` bindings the board cannot reach
+
 ## Next (on hardware)
 
 - Bring-up pass: all 16 keys report the right `rXcY`, no ghosting with 2-3 keys
-  held in an L, both encoders track a fast flick, both switches report
+  held in an L, both encoders track a fast flick
 - Confirm the linker really used 4 MB, not the 2 MB default
 - Confirm XIP comes up at quad speed (W25Q32JVSSIQ factory QE bit is unverified)
 - Tune `MATRIX_SETTLE_US` if any key sticks or ghosts (20 us is calculated, not measured)
@@ -89,19 +112,20 @@ room for the desktop app.
   flick stops moving promptly once the knob stops (the pending-tick clamp)
 - Regression while typing: console event stream and `s`/`r`/`b` still work with
   the HID traffic flowing
-- Press both encoder shafts and watch the console for `ENC SW` events — records
-  whether the switches physically exist. They now also fire mute / play-pause,
-  so the HID side is the same test
+- ~~Press both encoder shafts and watch the console for `ENC SW` events —
+  records whether the switches physically exist.~~ Answered: rev A has none.
+  The bindings, the pin numbers and the scan are gone; the config cells are not
 
 Step 3 (config as data + macros):
 
 - `d` dumps the default table and matches `src/config.c`
-- `r3c3` types `detent` + Enter once per press, no repeat while held, no stuck
+- `r3c3` cycles the mode. For the macro test, `bind 0 r0c0 macro 0` first: it
+  types `detent` + Enter once per press, no repeat while held, no stuck
   modifiers — and the repeated `t` proves steps are not being coalesced
 - Hold a key *while* the macro plays: both appear, the macro is not starved,
   everything releases cleanly
-- Mash `r3c3`: macros queue and play in order; overflow shows in `s` as a drop
-  count rather than hanging
+- Mash the key you bound macro 0 to: macros queue and play in order; overflow
+  shows in `s` as a drop count rather than hanging
 - Temporarily add a 500 ms `MACRO_DELAY` step and confirm the console event
   stream keeps flowing with correct timestamps during it — the delay must not
   block the scan loop
@@ -118,21 +142,21 @@ Step 4 (MIDI mode):
   devices) before it enumerates cleanly
 - `m` on the console flips the mode and `s`/`d` report it; `d` dumps both layers
 - Mode 1: `aseqdump -p <port>` shows Note On/Off per key with the right note
-  numbers (48..63), and the notes sound in a DAW
+  numbers (48..62 — `r3c3` is the mode toggle), and the notes sound in a DAW
 - enc0 and enc1 move CC 16 and CC 17, both directions, and the value stops at 0
   and 127 rather than wrapping
-- enc0's shaft switch sends CC 64 = 127 down, 0 up (sustain behavior)
-- **The latch test:** hold a key in mode 1, flip the mode with enc1's switch
-  while it is held, then release. No stuck note in the DAW, no stuck key on the
-  host, and `s` shows nothing held
+- **The latch test:** hold a key in mode 1, flip the mode with `r3c3` while it
+  is held, then release. No stuck note in the DAW, no stuck key on the host, and
+  `s` shows nothing held. (This used to be enc1's switch, and it is a weaker
+  test now — the toggle is itself a matrix key, so it shares the scan with the
+  key being held. Hold a *different* key than the one you flip with.)
 - Same test the other way: hold a key in mode 0, flip, release — no stuck key
 - Flick an encoder hard in mode 1: CC messages keep up and stop promptly when
   the knob stops (the pending clamp still applies)
 - Unplug the DAW / close the MIDI port, keep playing, reconnect: the board never
   hangs, `s` shows the drop counter moving, and no stale backlog plays out on
   reconnect
-- Regression: mode 0 still types hex digits with no terminal attached, and the
-  `r3c3` macro still plays
+- Regression: mode 0 still types hex digits with no terminal attached
 
 Step 5 (config persistence):
 
@@ -151,8 +175,8 @@ Step 5 (config persistence):
 - `save 1`, `use 1`, power-cycle: `slots` shows slot 1 booting and active. Then
   `use 0` and confirm the switch works both ways
 - Hold a key and type `save 0`: prints "busy", writes nothing
-- Trigger the `r3c3` macro and `load 0` while it plays: the macro stops cleanly,
-  `s` shows it idle, and no modifier is stuck on the host
+- Trigger a macro and `load 0` while it plays: the macro stops cleanly, `s`
+  shows it idle, and no modifier is stuck on the host
 - Mode 1, hold a key that sounds a note, then `load 0`: the DAW gets its Note Off
 - `save 0` fifty times: `seq` climbs in `slots` and the console, HID and MIDI all
   still work — the repeated ~50 ms interrupts-off stalls must not wedge USB
@@ -191,10 +215,11 @@ Still open. Nothing here is blocked on the protocol; each needs a DAW, a Windows
 session, or a deliberate interruption:
 
 - **The sustain test**, and the only exercise anywhere of the `release_all()` CC
-  fix and the `held_ch[]` channel latch: in mode 1, hold enc0's shaft switch (a
-  DAW should see CC 64 = 127), and *while still holding it* type `load 1` on the
-  console. CC 64 = 0 must arrive, on the channel the press used. Before commit
-  `055907f` it never did and the pedal hung forever. Note this cannot go through
+  fix and the `held_ch[]` channel latch: this used to hold enc0's shaft switch,
+  which rev A does not have. `bind 1 r0c0 cc 64 127` first, then in mode 1 hold
+  that key (a DAW should see CC 64 = 127), and *while still holding it* type
+  `load 1` on the console. CC 64 = 0 must arrive, on the channel the press used.
+  Before commit `055907f` it never did and the pedal hung forever. Note this cannot go through
   the protocol's `apply`, which refuses while anything is held -- the console's
   `m` and `load` are the ungated paths, and are what the fix protects
 - **The latch test:** hold a key in mode 1, flip layers with the console's `m`,
@@ -216,7 +241,7 @@ session, or a deliberate interruption:
 - **Stress:** the 200-read loop again while typing on the board and turning both
   encoders — the automated run proved the frames, not the coexistence
 - Regression: with the harness idle but the device open, mode 0 still types hex
-  digits with no terminal attached, the `r3c3` macro still plays, both encoders
+  digits with no terminal attached, a bound macro still plays, both encoders
   still move volume and track, mode 1 still sounds notes in a DAW, and every
   step-5 console command behaves as it did
 

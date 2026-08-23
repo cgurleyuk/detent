@@ -34,11 +34,19 @@ static void print_banner(void) {
     uint32_t dropped = events_dropped();
 
     printf("\n");
-    printf("detent %s -- 4x4 matrix + 2x EC11\n", PICO_PROGRAM_VERSION_STRING);
+    printf("detent %s -- " BOARD_NAME ", 4x4 matrix + 2x EC11%s\n",
+           PICO_PROGRAM_VERSION_STRING,
+           BOARD_HAS_ENC_SW ? "" : " (switchless)");
+#if BOARD_HAS_ENC_SW
     printf("cols GPIO%d-%d, rows GPIO%d-%d, enc0 GPIO%d/%d/%d, enc1 GPIO%d/%d/%d\n",
            COL0_PIN, COL3_PIN, ROW0_PIN, ROW3_PIN,
            ENC0_A_PIN, ENC0_B_PIN, ENC0_SW_PIN,
            ENC1_A_PIN, ENC1_B_PIN, ENC1_SW_PIN);
+#else
+    printf("cols GPIO%d-%d, rows GPIO%d-%d, enc0 GPIO%d/%d, enc1 GPIO%d/%d\n",
+           COL0_PIN, COL3_PIN, ROW0_PIN, ROW3_PIN,
+           ENC0_A_PIN, ENC0_B_PIN, ENC1_A_PIN, ENC1_B_PIN);
+#endif
     if (dropped) {
         printf("(%lu events dropped while disconnected)\n", (unsigned long)dropped);
     }
@@ -65,6 +73,9 @@ static void print_help(void) {
     printf("  set mode <0..%u> | ch <1..16> | vel <0..127> | ccrel <0|1>\n", MODE_COUNT - 1);
     printf("  bind <mode> <input> <spec>\n");
     printf("    input: rNcN, kN, eNcw, eNccw, eNsw\n");
+#if !BOARD_HAS_ENC_SW
+    printf("           (eNsw is config only -- " BOARD_NAME " has no shaft switches)\n");
+#endif
     printf("    spec:  none | key [mods] <keycode> | cons <usage> | macro <slot>\n");
     printf("           note <note> [vel] | cc <cc> <val|step> | mode <n|cycle>\n");
     printf("           slot <n|next|prev>  (loads a profile; boot slot unchanged)\n");
@@ -99,8 +110,12 @@ static void print_state(void) {
     printf("\n");
 
     for (uint i = 0; i < ENC_COUNT; i++) {
+#if BOARD_HAS_ENC_SW
         printf("enc%u: pos=%ld sw=%s\n", i, (long)encoder_position((uint8_t)i),
                encoder_switch((uint8_t)i) ? "down" : "up");
+#else
+        printf("enc%u: pos=%ld\n", i, (long)encoder_position((uint8_t)i));
+#endif
     }
 
     printf("macro: %s, %lu dropped; consumer: %lu dropped\n",

@@ -12,8 +12,14 @@
  * `working` -- which is the bug that would break drift detection.
  */
 
-import { DetentClient, ProtoError, type DeviceInfo, type SlotInfo } from "./proto/client";
-import { FAULT_TEXT, STATUS } from "./proto/constants";
+import {
+  DetentClient,
+  ProtoError,
+  hasCap,
+  type DeviceInfo,
+  type SlotInfo,
+} from "./proto/client";
+import { BOARD_HAS_ENC_SW, CAP, FAULT_TEXT, STATUS } from "./proto/constants";
 import { crc32 } from "./proto/crc32";
 import { MockDevice } from "./proto/mock";
 import { TransportError, type Transport } from "./proto/transport";
@@ -56,6 +62,22 @@ export class Session {
   /** True when this is a simulated device, so the UI can say so plainly rather
    *  than letting someone think they are editing hardware. */
   isMock = $state(false);
+
+  /**
+   * Whether the board on the other end actually has encoder shaft switches.
+   *
+   * The `sw` binding table exists in every config -- the bytes are part of the
+   * format on every board, because deleting them would move every offset after
+   * them -- so the config alone cannot answer this. `board_caps` from the
+   * handshake can.
+   *
+   * Disconnected, this falls back to the board this bundle was generated
+   * against, so editing a backup with nothing plugged in still draws the right
+   * board rather than the most generous one.
+   */
+  get hasEncSw(): boolean {
+    return this.info != null ? hasCap(this.info, CAP.ENC_SW) : BOARD_HAS_ENC_SW !== 0;
+  }
 
   /**
    * The byte the device (or the local mirror) objected to, resolved back to the

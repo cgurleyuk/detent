@@ -14,12 +14,12 @@ and can be edited and saved from the console *or* from the host over the
 protocol — the same struct is the flash image and the wire payload.
 `firmware/src/config.c` holds the compiled defaults a blank device falls back to.
 
-Out of the box, in mode 0 (HID): keys `r0c0`-`r3c2` type `0`-`e`, `r3c3` fires a
-macro that types "detent", encoder 0 is a volume knob, encoder 1 skips tracks,
-and encoder 0's shaft switch mutes. In mode 1 (MIDI): the keys play a chromatic
-run from C3, the encoders drive CC 16 and CC 17, and encoder 0's switch is a
-sustain pedal. Encoder 1's switch flips between the two, as does `m` on the
-console.
+Out of the box, in mode 0 (HID): keys `r0c0`-`r3c2` type `0`-`e`, encoder 0 is a
+volume knob and encoder 1 skips tracks. In mode 1 (MIDI): the keys play a
+chromatic run from C3 and the encoders drive CC 16 and CC 17. `r3c3` flips
+between the two layers, in both layers, as does `m` on the console. Macro slot 0
+still types "detent" but nothing fires it by default — bind it with
+`bind 0 r0c0 macro 0`, or from the app.
 
 There are two host-side clients for the config protocol: `app/`, a browser-based
 configurator over WebHID, and `scripts/detent_proto.py`, the protocol's
@@ -29,20 +29,37 @@ from the headers themselves.
 
 ## Hardware
 
+This is **detent rev A** (`BOARD_MODEL`).
+
 | Signal | GPIO |
 |---|---|
 | COL0-COL3 | 0, 1, 2, 3 |
 | ROW0-ROW3 | 4, 5, 6, 7 |
-| ENC0 A / B / SW | 8, 9, 10 |
-| ENC1 A / B / SW | 11, 12, 13 |
+| ENC0 A / B | 8, 9 |
+| ENC1 A / B | 11, 12 |
 
 RP2040 with a Winbond W25Q32JVSSIQ (4 MB) QSPI flash. The key matrix uses 1N4148W
 diodes with the **cathode toward the row lines**, so columns are driven and rows
-are sensed. Encoders are EC11-style, four quadrature counts per detent, with
-active-low push switches.
+are sensed. Encoders are EC11-footprint, four quadrature counts per detent.
+
+**No shaft switches.** rev A is populated with switchless encoders and does not
+route the switch pads, so GPIO 10 and 13 are unconnected and nothing on the
+board is pressable except the 16 keys. `BOARD_HAS_ENC_SW` in
+`firmware/src/board_pins.h` says so; the firmware does not scan for a switch,
+the protocol reports it in `board_caps` (`PROTO_CAP_ENC_SW`), and the app draws
+the encoders without a press row.
+
+The config keeps its `enc_sw` binding table on every board regardless. Deleting
+those 16 bytes would move every offset after them — the settings block, the
+reserved bytes, the whole macro pool — which is a format bump and a migration,
+paid to remove something a later board is likely to want back. So the cells
+stay, the console still dumps and binds them, and a board that has the hardware
+turns them back on by defining `BOARD_HAS_ENC_SW` to 1 and giving the pins back
+their numbers.
 
 All of this lives in two files: `firmware/boards/detent.h` (flash and platform,
-consumed by the SDK) and `firmware/src/board_pins.h` (pins and scan timing).
+consumed by the SDK) and `firmware/src/board_pins.h` (pins, scan timing, and
+which board this is).
 
 ## Layout
 
@@ -165,7 +182,7 @@ least resistance.
 KEY  r1c2  DOWN   t=12483ms
 KEY  r1c2  UP     t=12591ms
 ENC0 +1  pos=7   t=13002ms
-ENC1 SW DOWN   t=13440ms
+ENC1 -1  pos=2   t=13440ms
 ```
 
 Commands are terminated with Enter, and the console echoes what you type
@@ -174,7 +191,7 @@ Commands are terminated with Enter, and the console echoes what you type
 | command | effect |
 |---|---|
 | `?` | help |
-| `s` | current state: mode, keys held, encoder positions and switches, drop counters |
+| `s` | current state: mode, keys held, encoder positions, drop counters |
 | `d` | dump the active config: every action in both modes, plus macro slot lengths |
 | `m` | cycle the mode (binding layer) — the board has no LED, so this is the indicator |
 | `r` | reset the device |
@@ -190,7 +207,9 @@ Commands are terminated with Enter, and the console echoes what you type
 | `bind <mode> <input> <spec>` | rebind one input |
 
 Edits take effect immediately and are lost on power-cycle until `save`. Inputs
-are named `rNcN`, `kN`, `eNcw`, `eNccw` or `eNsw`; a spec is `none`,
+are named `rNcN`, `kN`, `eNcw`, `eNccw` or `eNsw` — `eNsw` is config only on a
+board with no shaft switches, and the console binds it anyway so that `d` stays
+a complete, re-typable picture of every byte. A spec is `none`,
 `key [mods] <keycode>`, `cons <usage>`, `macro <slot>`, `note <note> [vel]`,
 `cc <cc> <val|step>`, or `mode <n|cycle>`.
 

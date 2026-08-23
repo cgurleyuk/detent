@@ -8,6 +8,27 @@
 #ifndef DETENT_BOARD_PINS_H
 #define DETENT_BOARD_PINS_H
 
+/* --- Board identity ------------------------------------------------------ */
+
+/*
+ * Which physical board this firmware was built for.
+ *
+ * The counts below say how many inputs the config has room for; this says which
+ * board they belong to, and the BOARD_HAS_* defines say which of them are
+ * actually populated. Both go out over the protocol in proto_info_t, so a host
+ * draws the board in front of it rather than the one this repo started with.
+ *
+ * Deliberately not in detent_config_t: a config is data the user owns and
+ * carries between boards, and none of this is theirs to change. It travels with
+ * the firmware image instead.
+ *
+ * Never renumber, only append -- a host may key behavior off these.
+ */
+#define BOARD_MODEL_DETENT_REV_A 1
+
+#define BOARD_MODEL BOARD_MODEL_DETENT_REV_A
+#define BOARD_NAME  "detent rev A"
+
 /* --- Key matrix ---------------------------------------------------------- */
 
 /*
@@ -37,11 +58,26 @@
 
 #define ENC0_A_PIN  8
 #define ENC0_B_PIN  9
-#define ENC0_SW_PIN 10
 
 #define ENC1_A_PIN  11
 #define ENC1_B_PIN  12
-#define ENC1_SW_PIN 13
+
+/*
+ * rev A is populated with switchless encoders and does not route the shaft
+ * switch pads anywhere, so GPIO 10 and 13 are unconnected and there are no
+ * SW pin numbers to give. A board that has them defines BOARD_HAS_ENC_SW to 1
+ * and adds ENC0_SW_PIN / ENC1_SW_PIN back here.
+ *
+ * The config keeps its enc_sw table either way. Deleting those 16 bytes would
+ * move every offset after them -- the settings block, the reserved bytes and
+ * the whole macro pool -- which is a format bump and a migration, paid to
+ * remove a feature a later board is likely to want back. So the bytes stay and
+ * this define is what tells the firmware not to scan for a switch and the app
+ * not to draw the row. The console still dumps and binds the enc_sw cells --
+ * it is the raw view of the config, and `d` has to stay a complete, re-typable
+ * picture of every byte `bind` can reach.
+ */
+#define BOARD_HAS_ENC_SW 0
 
 /*
  * Quadrature counts per mechanical detent. EC11-style encoders emit a full
@@ -75,6 +111,8 @@
 
 /* Consecutive agreeing samples required to accept a change. */
 #define MATRIX_DEBOUNCE_SAMPLES 5  /* x 1 ms   = 5 ms */
+#if BOARD_HAS_ENC_SW
 #define ENC_SW_DEBOUNCE_SAMPLES 20 /* x 250 us = 5 ms */
+#endif
 
 #endif /* DETENT_BOARD_PINS_H */

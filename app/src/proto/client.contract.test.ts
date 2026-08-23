@@ -21,6 +21,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   ACTION,
+  BOARD,
+  BOARD_NAME,
+  CAP,
   CHUNKS,
   CMD,
   CONFIG_MAGIC,
@@ -28,6 +31,7 @@ import {
   CONFIG_VERSION,
   DATA_SIZE,
   FAULT,
+  INFO_OFF,
   MACRO_OP,
   OFF,
   PROTO_VERSION,
@@ -37,7 +41,7 @@ import {
   STORAGE_SLOTS,
 } from "./constants";
 import { cellOffset, getHeader, macroOffset, setCell, setStep } from "../config/cells";
-import { DetentClient, ProtoError, TimeoutError } from "./client";
+import { DetentClient, ProtoError, TimeoutError, decodeInfo, hasCap } from "./client";
 import { MockDevice } from "./mock";
 import { crc32 } from "./crc32";
 
@@ -73,6 +77,33 @@ describe("handshake", () => {
   it("decodes the board id as hex", async () => {
     const info = await new DetentClient(new MockDevice({ boardId: "0011223344556677" })).hello();
     expect(info.boardId).toBe("0011223344556677");
+  });
+
+  it("describes the board, not just the unit", async () => {
+    const info = await client.hello();
+    expect(info.boardModel).toBe(BOARD.DETENT_REV_A);
+    expect(info.boardName).toBe(BOARD_NAME);
+    // rev A has switchless encoders and does not route the pads, so the enc_sw
+    // cells are config bytes with no hardware behind them.
+    expect(hasCap(info, CAP.ENC_SW)).toBe(false);
+  });
+
+  it("reports a capability the board does have", async () => {
+    const withSw = new MockDevice();
+    withSw.boardCaps = CAP.ENC_SW;
+    expect(hasCap(await new DetentClient(withSw).hello(), CAP.ENC_SW)).toBe(true);
+  });
+
+  it("reads an unknown board out of a payload that predates the field", async () => {
+    // What a PROTO_VERSION 1 firmware sends: everything through board_id and
+    // nothing after it. Absent must read as "unknown, nothing optional", never
+    // as garbage or a throw -- the fields were appended precisely so this works.
+    const legacy = new Uint8Array(INFO_OFF.board_model);
+    const info = decodeInfo(legacy);
+    expect(info.boardModel).toBe(0);
+    expect(info.boardCaps).toBe(0);
+    expect(info.boardName).toBe("");
+    expect(hasCap(info, CAP.ENC_SW)).toBe(false);
   });
 
   it("resets a transfer unconditionally -- it is the resync primitive", async () => {

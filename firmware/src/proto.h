@@ -197,7 +197,32 @@ typedef struct {
 
     uint8_t board_id[8]; /* the flash unique ID, so two boards on one machine
                           * can be told apart. Same bytes as the CDC serial. */
+
+    /*
+     * Which board, and what is actually populated on it -- appended after
+     * board_id rather than folded into `reserved`, so a host built against the
+     * older layout reads every field it knew at the offset it knew it at. That
+     * is also why this costs no PROTO_VERSION bump: nothing moved and nothing
+     * changed meaning.
+     *
+     * The counts above say how many inputs the config has *room* for; these say
+     * which of them exist. The distinction is the whole point: the config keeps
+     * its enc_sw table on every board, and a host that draws a shaft switch
+     * because ENC_COUNT is 2 draws a control nobody can press.
+     */
+    uint8_t board_model;  /* BOARD_MODEL */
+    uint8_t board_caps;   /* PROTO_CAP_* bits */
+    uint8_t board_name[16]; /* BOARD_NAME, NUL-padded, for a host to display */
 } proto_info_t;
+
+/*
+ * proto_info_t.board_caps: which optional inputs this board actually has.
+ * A bitfield rather than a byte each, because every one of these is a yes/no
+ * about hardware and there will be more of them. Never renumber, only append;
+ * an unset bit means "not present", so a host that does not know a bit simply
+ * does not offer the feature.
+ */
+#define PROTO_CAP_ENC_SW 0x01u /* the encoders have shaft switches */
 
 typedef struct {
     uint8_t slot;
@@ -257,9 +282,15 @@ static_assert(offsetof(proto_frame_t, len) == 6, "len offset is wire format");
 static_assert(offsetof(proto_frame_t, data) == PROTO_HEADER_SIZE,
               "data offset is wire format");
 
-static_assert(sizeof(proto_info_t) == 32, "proto_info_t is wire format");
+static_assert(sizeof(proto_info_t) == 50, "proto_info_t is wire format");
 static_assert(offsetof(proto_info_t, board_id) == 24, "board_id offset is wire format");
+/* Every field a PROTO_VERSION 1 host knew keeps the offset it knew it at; the
+ * board description is strictly appended past board_id. */
+static_assert(offsetof(proto_info_t, board_model) == 32,
+              "the board description is appended, never inserted");
 static_assert(sizeof(proto_info_t) <= PROTO_DATA_SIZE, "info must fit one frame");
+static_assert(sizeof(BOARD_NAME) <= sizeof(((proto_info_t *)0)->board_name),
+              "BOARD_NAME must fit the wire field");
 
 static_assert(sizeof(proto_slot_t) == 28, "proto_slot_t is wire format");
 static_assert(sizeof(proto_slot_t) <= PROTO_DATA_SIZE, "slot info must fit one frame");

@@ -29,7 +29,12 @@
     <strong>detent</strong>
     {#if session.status === "connected" && info}
       <span class="dot ok" title="connected"></span>
-      <span class="mono board">{info.boardId}</span>
+      <!-- Which board, then which unit. A firmware built before board_name
+           existed sends nothing, and then the unique ID is all there is. -->
+      {#if info.boardName}
+        <span class="model">{info.boardName}</span>
+      {/if}
+      <span class="mono board" title="the flash unique ID">{info.boardId}</span>
       {#if session.isMock}
         <span class="tag mock">simulated</span>
       {/if}
@@ -129,6 +134,11 @@
   }
   .dot.pending {
     background: var(--warn);
+  }
+
+  .model {
+    font-size: 12px;
+    color: var(--text);
   }
 
   .board {

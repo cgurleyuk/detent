@@ -91,6 +91,23 @@ export interface DeviceInfo {
   rxDropped: number;
   /** The flash unique ID, so two boards on one machine can be told apart. */
   boardId: string;
+
+  /** Which board this is: one of `BOARD.*`. 0 from a firmware built before the
+   *  field existed, which is the same thing as "unknown". */
+  boardModel: number;
+  /** `CAP.*` bits: which optional inputs this board actually has. The counts
+   *  above say how many inputs the config has *room* for; this says which of
+   *  them exist, and they are not the same question -- `enc_sw` is a real
+   *  binding table on every board and hardware on only some. */
+  boardCaps: number;
+  /** The board's display name, e.g. "detent rev A". Empty if the firmware
+   *  predates the field. */
+  boardName: string;
+}
+
+/** True if the board on the other end has the given `CAP.*` bit. */
+export function hasCap(info: DeviceInfo | null, cap: number): boolean {
+  return info != null && (info.boardCaps & cap) !== 0;
 }
 
 /** `proto_slot_t`: one flash profile slot's metadata. */
@@ -152,6 +169,16 @@ export function decodeInfo(data: Uint8Array): DeviceInfo {
     xferState: v.getUint8(INFO_OFF.xfer_state),
     rxDropped: v.getUint16(INFO_OFF.rx_dropped, true),
     boardId: Array.from(id, (b) => b.toString(16).padStart(2, "0")).join(""),
+
+    // Appended past board_id, so a firmware built before these existed sends a
+    // shorter payload. Absent reads as 0 / "" -- an unknown model with no
+    // optional hardware, which is the safe thing to draw.
+    boardModel: data.length > INFO_OFF.board_model ? v.getUint8(INFO_OFF.board_model) : 0,
+    boardCaps: data.length > INFO_OFF.board_caps ? v.getUint8(INFO_OFF.board_caps) : 0,
+    boardName:
+      data.length >= INFO_OFF.board_name + INFO_OFF.board_name_len
+        ? decodeName(data, INFO_OFF.board_name, INFO_OFF.board_name_len)
+        : "",
   };
 }
 
