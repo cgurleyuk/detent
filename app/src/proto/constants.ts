@@ -157,6 +157,8 @@ export const CMD = {
   USE: C.enums.proto_cmd.PROTO_CMD_USE,
   ERASE: C.enums.proto_cmd.PROTO_CMD_ERASE,
   NAME: C.enums.proto_cmd.PROTO_CMD_NAME,
+  SLOT_READ_BEGIN: C.enums.proto_cmd.PROTO_CMD_SLOT_READ_BEGIN,
+  SLOT_WRITE: C.enums.proto_cmd.PROTO_CMD_SLOT_WRITE,
 } as const;
 
 export const STATUS = {

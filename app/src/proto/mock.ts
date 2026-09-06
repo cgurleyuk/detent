@@ -319,6 +319,12 @@ export class MockDevice implements Transport {
       case CMD.STATUS:
         return this.#reply(request, STATUS.OK, 0, this.#info());
 
+      case CMD.SLOT_READ_BEGIN:
+        return this.#slotReadBegin(request);
+
+      case CMD.SLOT_WRITE:
+        return this.#slotWrite(request);
+
       case CMD.ABORT:
         this.#abortTransfer();
         return this.#reply(request, STATUS.OK);
@@ -421,9 +427,12 @@ export class MockDevice implements Transport {
 
   /* --- Transfers ---------------------------------------------------------- */
 
-  #readBegin(request: Frame): Uint8Array {
+  /** `stage_for_read()`: stage `bytes` and answer with the size and CRC.
+   *  Shared by both read verbs so the only thing that differs between reading
+   *  the live config and reading a slot is where the bytes came from. */
+  #stageForRead(request: Frame, bytes: Uint8Array): Uint8Array {
     // A BEGIN verb always seizes the buffer, abandoning whatever was in it.
-    this.#stage.set(this.#config);
+    this.#stage.set(bytes);
     this.#stageLen = CONFIG_SIZE;
     this.#stageCrc = crc32(this.#stage);
     this.#cursor = 0;
@@ -432,6 +441,27 @@ export class MockDevice implements Transport {
     const crc = new Uint8Array(4);
     new DataView(crc.buffer).setUint32(0, this.#stageCrc, true);
     return this.#reply(request, STATUS.OK, this.#stageLen, crc);
+  }
+
+  #readBegin(request: Frame): Uint8Array {
+    return this.#stageForRead(request, this.#config);
+  }
+
+  /**
+   * `do_slot_read_begin()`: stage a stored slot without loading it.
+   *
+   * Both refusals come *before* the buffer is seized. A read that changes
+   * nothing on the device must not be able to destroy a transfer in progress --
+   * LOAD aborts before its peek, but LOAD moves the live config and this does
+   * not. Nothing here touches `#config` or `#activeSlot`, which is the whole
+   * point of the verb.
+   */
+  #slotReadBegin(request: Frame): Uint8Array {
+    const slot = this.#argSlot(request);
+    if (slot === null) return this.#reply(request, STATUS.ERR_ARG);
+    const payload = this.#slots[slot]!.payload;
+    if (!payload) return this.#reply(request, STATUS.ERR_SLOT_EMPTY);
+    return this.#stageForRead(request, payload);
   }
 
   #readChunk(request: Frame): Uint8Array {
@@ -502,6 +532,53 @@ export class MockDevice implements Transport {
     }
 
     this.#config = staged.slice();
+    this.#abortTransfer();
+    return this.#reply(request, STATUS.OK);
+  }
+
+  /**
+   * `do_slot_write()`: commit the staged config into a slot's flash.
+   *
+   * A sibling of `#apply` rather than something layered on it, mirroring the
+   * firmware: same staged-ness check, same CRC, same validation reporting the
+   * same `config_fault_t`, so nothing can reach flash that APPLY would have
+   * refused. Only the last step differs.
+   *
+   * The refusal order is the contract and hosts pin it: slot first (as every
+   * other slot verb does), then staged-ness, then the flash gates.
+   */
+  #slotWrite(request: Frame): Uint8Array {
+    const slot = this.#argSlot(request);
+    if (slot === null) return this.#reply(request, STATUS.ERR_ARG);
+    if (this.#state !== STATE.STAGED) return this.#reply(request, STATUS.ERR_SEQUENCE);
+    const gate = this.#gateFlash();
+    if (gate !== null) return this.#reply(request, gate);
+
+    const staged = this.#stage.subarray(0, this.#stageLen);
+    if (crc32(staged) !== this.#stageCrc) {
+      this.#abortTransfer();
+      return this.#reply(request, STATUS.ERR_CRC);
+    }
+
+    const fault = validateConfig(staged);
+    if (fault) {
+      this.#abortTransfer();
+      const payload = new Uint8Array(4);
+      const view = new DataView(payload.buffer);
+      view.setUint16(0, fault.code, true);
+      view.setUint16(2, fault.offset, true);
+      return this.#reply(request, STATUS.ERR_INVALID, 0, payload);
+    }
+
+    const entry = this.#slots[slot]!;
+    // .slice(), never the #stage view: aliasing it would let a later
+    // WRITE_CHUNK rewrite what is supposed to be in flash.
+    entry.payload = staged.slice();
+    entry.seq += 1;
+    // Deliberately not `#activeSlot = slot` and deliberately not touching
+    // #config. That is the entire difference from SAVE -- storage_write_slot()
+    // does not move the active slot, so the board goes on running whatever it
+    // loaded, including when this is the slot it loaded.
     this.#abortTransfer();
     return this.#reply(request, STATUS.OK);
   }

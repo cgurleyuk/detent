@@ -466,6 +466,216 @@ describe("slots", () => {
   });
 });
 
+/**
+ * Reading and writing a slot the board is not running.
+ *
+ * The property every test here is really asserting is the same one: flash
+ * moved and RAM did not. That is what lets the app point its editor at slot 2
+ * while the board goes on playing slot 0, and it is the one thing neither verb
+ * can be allowed to get wrong.
+ */
+describe("editing a slot without loading it", () => {
+  /** Save `edited` into `slot` and put the live config back, so the slot and
+   *  the running config are known to differ. */
+  async function seed(slot: number, edited: Uint8Array): Promise<Uint8Array> {
+    const live = await client.readConfig();
+    await client.writeConfig(edited);
+    await client.apply();
+    await client.save(slot);
+    await client.writeConfig(live);
+    await client.apply();
+    return live;
+  }
+
+  function tweak(config: Uint8Array, index: number): Uint8Array {
+    const out = config.slice();
+    setCell(out, "key", 0, index, { type: ACTION.NONE, arg8: 0, arg16: 0 });
+    return out;
+  }
+
+  it("reads a slot without loading it", async () => {
+    const live = await client.readConfig();
+    const stored = tweak(live, 0);
+    await seed(1, stored);
+
+    const before = (await client.status()).activeSlot;
+    expect(await client.readConfig(1)).toEqual(stored);
+    // The two claims that matter, together: what the board is running is
+    // untouched, and it still says it is running what it was.
+    expect(await client.readConfig()).toEqual(live);
+    expect((await client.status()).activeSlot).toBe(before);
+  });
+
+  it("is a frozen snapshot, like any other read", async () => {
+    await seed(1, tweak(await client.readConfig(), 0));
+    const first = await client.readConfig(1);
+    expect(await client.readConfig(1)).toEqual(first);
+  });
+
+  it("drains through the ordinary READ_CHUNK", async () => {
+    await seed(1, tweak(await client.readConfig(), 0));
+    device.log.length = 0;
+    await client.readConfig(1);
+    const cmds = device.log.map((f) => f.cmd);
+    expect(cmds[0]).toBe(CMD.SLOT_READ_BEGIN);
+    expect(cmds.filter((c) => c === CMD.READ_CHUNK)).toHaveLength(CHUNKS);
+  });
+
+  it("writes a slot without disturbing the running config", async () => {
+    const live = await client.readConfig();
+    await client.save(1);
+    const edited = tweak(live, 3);
+
+    await client.writeConfig(edited);
+    await client.slotWrite(1);
+
+    expect(await client.readConfig(1)).toEqual(edited);
+    expect(await client.readConfig()).toEqual(live);
+    expect(await client.slotInfo(1)).toMatchObject({ valid: true, seq: 2 });
+  });
+
+  it("leaves the board running the older copy of the slot it wrote", async () => {
+    // The precondition for the app's "load it now" prompt: writing the slot
+    // the board is running does not change what it is running.
+    const live = await client.readConfig();
+    await client.save(1);
+    await client.load(1);
+
+    const edited = tweak(live, 5);
+    await client.writeConfig(edited);
+    await client.slotWrite(1);
+
+    expect((await client.status()).activeSlot).toBe(1);
+    expect(await client.readConfig()).toEqual(live);
+    expect(await client.readConfig(1)).toEqual(edited);
+  });
+
+  it("is not save: the active and boot slots do not move", async () => {
+    const before = await client.status();
+    await client.writeConfig(await client.readConfig());
+    await client.slotWrite(2);
+
+    const after = await client.status();
+    expect(after.activeSlot).toBe(before.activeSlot);
+    expect(after.bootSlot).toBe(before.bootSlot);
+  });
+
+  it("creates a slot that was empty, and continues its write counter", async () => {
+    const config = await client.readConfig();
+    await client.writeConfig(config);
+    await client.slotWrite(1);
+    expect(await client.slotInfo(1)).toMatchObject({ valid: true, seq: 1 });
+
+    await client.writeConfig(config);
+    await client.slotWrite(1);
+    expect((await client.slotInfo(1)).seq).toBe(2);
+
+    await client.erase(1);
+    await client.writeConfig(config);
+    await client.slotWrite(1);
+    expect((await client.slotInfo(1)).seq).toBe(1);
+  });
+
+  it("clears the staged buffer, so a second write needs a second transfer", async () => {
+    await client.writeConfig(await client.readConfig());
+    await client.slotWrite(1);
+    expect(device.state).toBe(STATE.IDLE);
+    await refuses(STATUS.ERR_SEQUENCE, () => client.slotWrite(2));
+  });
+
+  it("seizes the staging buffer mid-write, like any other BEGIN", async () => {
+    // Which is why the app's pre-write drift check has to run before
+    // WRITE_BEGIN and not between the chunks and the commit.
+    const config = await client.readConfig();
+    await client.save(1);
+    await client.request("write_begin", CMD.WRITE_BEGIN, {
+      arg: CONFIG_SIZE,
+      data: new Uint8Array(4),
+    });
+    await client.request("write_chunk", CMD.WRITE_CHUNK, {
+      arg: 0,
+      data: config.subarray(0, DATA_SIZE),
+    });
+    await client.readBegin(1);
+    await refuses(STATUS.ERR_SEQUENCE, () =>
+      client.request("write_chunk", CMD.WRITE_CHUNK, {
+        arg: 1,
+        data: config.subarray(DATA_SIZE, 2 * DATA_SIZE),
+      }),
+    );
+  });
+
+  it("refuses a slot past the end", async () => {
+    await refuses(STATUS.ERR_ARG, () => client.readConfig(STORAGE_SLOTS));
+    await refuses(STATUS.ERR_ARG, () => client.slotWrite(STORAGE_SLOTS));
+  });
+
+  it("refuses to read an empty slot", async () => {
+    await refuses(STATUS.ERR_SLOT_EMPTY, () => client.readConfig(1));
+  });
+
+  it("leaves a read in progress alone when it refuses", async () => {
+    // A read that changes nothing on the device must not be able to destroy a
+    // transfer. Unlike LOAD, this refuses before it seizes the buffer.
+    await client.readBegin();
+    await refuses(STATUS.ERR_SLOT_EMPTY, () => client.readBegin(1));
+    await client.request("read_chunk", CMD.READ_CHUNK, { arg: 0 });
+    expect(device.state).toBe(STATE.READING);
+  });
+
+  it("answers a bad slot before it looks at the transfer state", async () => {
+    // Refusal order is the contract: arg_slot() first, like every other slot
+    // verb, so a nonsense argument reads the same whatever is staged.
+    await refuses(STATUS.ERR_ARG, () => client.slotWrite(STORAGE_SLOTS + 5));
+  });
+
+  it("refuses a write with nothing staged", async () => {
+    await refuses(STATUS.ERR_SEQUENCE, () => client.slotWrite(0));
+    // A staged *read* is not a staged write either.
+    await client.readBegin();
+    await refuses(STATUS.ERR_SEQUENCE, () => client.slotWrite(0));
+  });
+
+  it("refuses a payload that fails its CRC, and writes nothing", async () => {
+    await client.writeConfig(await client.readConfig(), 0xdeadbeef);
+    await refuses(STATUS.ERR_CRC, () => client.slotWrite(1));
+    expect(await client.slotInfo(1)).toMatchObject({ valid: false });
+  });
+
+  it("validates before it commits, and points at the cell", async () => {
+    const bad = (await client.readConfig()).slice();
+    // 99 is deliberately not a value of enum action_type.
+    setCell(bad, "key", 0, 0, { type: 99, arg8: 0, arg16: 0 });
+    await client.writeConfig(bad);
+
+    const error = await refuses(STATUS.ERR_INVALID, () => client.slotWrite(1));
+    expect(error.fault).toEqual({
+      code: FAULT.ACTION_TYPE,
+      offset: cellOffset("key", 0, 0),
+    });
+    // Nothing reached flash: the slot is still empty.
+    expect(await client.slotInfo(1)).toMatchObject({ valid: false });
+  });
+
+  it("refuses while an input is held", async () => {
+    await client.writeConfig(await client.readConfig());
+    device.inputIdle = false;
+    await refuses(STATUS.ERR_BUSY, () => client.slotWrite(1));
+  });
+
+  it("reports no storage before it reports busy", async () => {
+    await client.writeConfig(await client.readConfig());
+    device.storageOk = false;
+    device.inputIdle = false;
+    await refuses(STATUS.ERR_STORAGE, () => client.slotWrite(1));
+  });
+
+  it("answers staged-ness before the flash gates", async () => {
+    device.storageOk = false;
+    await refuses(STATUS.ERR_SEQUENCE, () => client.slotWrite(1));
+  });
+});
+
 describe("defaults", () => {
   it("restores the compiled defaults without touching flash", async () => {
     const defaults = await client.readConfig();

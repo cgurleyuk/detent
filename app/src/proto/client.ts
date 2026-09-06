@@ -125,11 +125,21 @@ export interface SlotInfo {
 /* --- Timing ---------------------------------------------------------------- */
 
 /**
- * The four verbs that erase and program a flash sector. Each stalls the device
- * for roughly 50 ms with interrupts off, and no response can leave during that,
- * so `proto.h` asks a host to allow at least a second.
+ * The verbs that erase and program a flash sector. Each stalls the device for
+ * roughly 50 ms with interrupts off, and no response can leave during that, so
+ * `proto.h` asks a host to allow at least a second.
+ *
+ * `SLOT_READ_BEGIN` is deliberately not here despite the name: it reads flash
+ * where it lies through XIP and programs nothing, so it is as fast as any other
+ * read.
  */
-const SLOW_VERBS: ReadonlySet<number> = new Set([CMD.SAVE, CMD.USE, CMD.ERASE, CMD.NAME]);
+const SLOW_VERBS: ReadonlySet<number> = new Set([
+  CMD.SAVE,
+  CMD.USE,
+  CMD.ERASE,
+  CMD.NAME,
+  CMD.SLOT_WRITE,
+]);
 const SLOW_TIMEOUT_MS = 1500;
 const FAST_TIMEOUT_MS = 250;
 
@@ -368,17 +378,30 @@ export class DetentClient {
    * behind this app's back, so before overwriting the device the app compares
    * this against the CRC of what it last read.
    */
-  async readBegin(): Promise<{ size: number; crc: number }> {
-    const reply = await this.request("read_begin", CMD.READ_BEGIN);
+  /**
+   * Stage the live config and report its size and CRC without sending it.
+   *
+   * `slot` stages a *stored* slot instead, which changes nothing about what the
+   * board is running -- that is the whole point of the verb. Chunks come back
+   * through the same READ_CHUNK either way, because the device stages into one
+   * buffer regardless of where the bytes came from.
+   */
+  async readBegin(slot?: number): Promise<{ size: number; crc: number }> {
+    const reply =
+      slot === undefined
+        ? await this.request("read_begin", CMD.READ_BEGIN)
+        : await this.request("slot_read_begin", CMD.SLOT_READ_BEGIN, { arg: slot });
     return { size: reply.arg, crc: view(reply.data).getUint32(0, true) };
   }
 
   /**
-   * Read the whole config. The snapshot is frozen at READ_BEGIN, so chunks may
-   * be fetched in any order and a retry costs nothing.
+   * Read a whole config: the live one, or a stored slot when `slot` is given.
+   *
+   * The snapshot is frozen at BEGIN, so chunks may be fetched in any order and
+   * a retry costs nothing.
    */
-  async readConfig(): Promise<Uint8Array> {
-    const { size, crc } = await this.readBegin();
+  async readConfig(slot?: number): Promise<Uint8Array> {
+    const { size, crc } = await this.readBegin(slot);
     if (size !== CONFIG_SIZE) {
       throw new Error(`device staged ${size} bytes, expected ${CONFIG_SIZE}`);
     }
@@ -463,6 +486,20 @@ export class DetentClient {
   /** Persist the live config to a slot. Flash write: allow a second. */
   async save(slot: number): Promise<void> {
     await this.request("save", CMD.SAVE, { arg: slot });
+  }
+
+  /**
+   * Commit the staged config straight into a slot's flash.
+   *
+   * The write-side twin of `readConfig(slot)`, and an alternative to `apply()`
+   * rather than a step after it: same CRC and same validation, but the live
+   * config, the active slot and the boot slot all stay where they are. That is
+   * what lets this app edit a profile the board is not running -- and what
+   * makes it not `save()`, which persists what the board *is* running and
+   * re-homes the active slot onto the slot it wrote. Flash write.
+   */
+  async slotWrite(slot: number): Promise<void> {
+    await this.request("slot_write", CMD.SLOT_WRITE, { arg: slot });
   }
 
   /** Load a slot into the live config. No flash write. */
