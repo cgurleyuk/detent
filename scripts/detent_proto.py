@@ -34,7 +34,9 @@ vendor-usage HID device. Run the same script with `py detent_proto.py ...`.
     detent_proto.py list                 what it can see, and why it picked one
     detent_proto.py hello                the handshake, decoded
     detent_proto.py dump                 the config, in the console's `d` format
+    detent_proto.py dump --slot 2        the same for a stored slot, not loaded
     detent_proto.py bind 0 r0c0 key 0x1e rebind one cell and apply it
+    detent_proto.py write p.detent --slot 2  edit a slot the board is not running
     detent_proto.py selftest             the whole contract, refusals included
 
 Everything here that parses a number, names an input, or prints a binding uses
@@ -226,7 +228,7 @@ ACTION_NAMES = {
 
 # The four verbs that erase and program a flash sector. Each stalls the device
 # for ~50 ms with interrupts off, and no response can leave during that.
-SLOW_VERBS = {"save", "use", "erase", "name"}
+SLOW_VERBS = {"save", "use", "erase", "name", "slot_write"}
 SLOW_TIMEOUT_MS = 1500
 FAST_TIMEOUT_MS = 250
 
@@ -343,7 +345,23 @@ class Detent:
         return decode_slot(self.request("slot_info", arg=slot)[2])
 
     def read_config(self):
-        _, size, data = self.request("read_begin")
+        """The live config -- what the board is running right now."""
+        return self._drain(*self.request("read_begin")[1:])
+
+    def read_slot(self, slot):
+        """A stored slot's config, without loading it over the live one.
+
+        The board goes on running whatever it was running; this is how a host
+        edits the profile in slot 2 while slot 0 plays.
+        """
+        return self._drain(*self.request("slot_read_begin", arg=slot)[1:])
+
+    def _drain(self, size, data):
+        """Pull the staged snapshot down in chunks and check its CRC.
+
+        Shared by both read verbs, because past the BEGIN frame they are the
+        same transfer -- the device stages into one buffer either way.
+        """
         want_crc = struct.unpack_from("<I", data)[0]
         if size != CONFIG_SIZE:
             raise SystemExit(f"device staged {size} bytes, expected {CONFIG_SIZE}")
@@ -375,6 +393,18 @@ class Detent:
 
     def apply(self):
         self.request("apply")
+
+    def write_slot(self, slot, blob=None):
+        """Commit the staged config straight into a slot's flash.
+
+        The write-side twin of read_slot(), and an alternative to apply()
+        rather than a step after it: the live config, the active slot and the
+        boot slot all stay exactly where they are. That is what makes it not
+        `save`, which persists what the board is *running*.
+        """
+        if blob is not None:
+            self.write_config(blob)
+        self.request("slot_write", arg=slot)
 
 
 # --- Payload decoding -----------------------------------------------------
@@ -711,8 +741,10 @@ def cmd_slots(args, link):
 
 
 def cmd_read(args, link):
-    blob = link.read_config()
-    print(f"read {len(blob)} bytes, crc {binascii.crc32(blob) & 0xFFFFFFFF:#010x}")
+    blob = link.read_config() if args.slot is None else link.read_slot(args.slot)
+    where = "live config" if args.slot is None else f"slot {args.slot}"
+    print(f"read {len(blob)} bytes from the {where}, "
+          f"crc {binascii.crc32(blob) & 0xFFFFFFFF:#010x}")
     if args.out:
         with open(args.out, "wb") as fh:
             fh.write(blob)
@@ -725,19 +757,30 @@ def cmd_write(args, link):
         blob = fh.read()
     link.write_config(blob)
     print(f"staged {len(blob)} bytes")
-    if args.apply:
+    if args.slot is not None:
+        # Straight into flash, and the board goes on running what it was
+        # running -- so --apply has nothing left to mean here.
+        link.write_slot(args.slot)
+        print(f"wrote slot {args.slot}; the board is still running "
+              "what it was running")
+    elif args.apply:
         link.apply()
         print("applied")
     return 0
 
 
 def cmd_dump(args, link):
-    blob = link.read_config()
+    blob = link.read_config() if args.slot is None else link.read_slot(args.slot)
     info = link.status()
 
     magic, version, size = struct.unpack_from("<IHH", blob)
-    active = ("defaults" if info["active_slot"] == SLOT_NONE
-              else f"slot {info['active_slot']}")
+    if args.slot is None:
+        active = ("defaults" if info["active_slot"] == SLOT_NONE
+                  else f"slot {info['active_slot']}")
+    else:
+        # Say which slot was read, not which one is running -- the whole point
+        # of --slot is that those two can differ.
+        active = f"slot {args.slot} (stored; not loaded)"
     print(f"config: magic={'ok' if magic == CONFIG_MAGIC else 'BAD'} v{version} "
           f"size={size} (built {CONFIG_SIZE}), from {active}")
     mode, ch, vel, rel = struct.unpack_from("<BBBB", blob, OFF_DEFAULT_MODE)
@@ -746,7 +789,10 @@ def cmd_dump(args, link):
 
     names = ["hid", "midi"]
     for m in range(MODE_COUNT):
-        tag = "  <- active" if m == info["active_mode"] else ""
+        # Which mode is live is a fact about the board, not about a config
+        # sitting in flash, so a stored slot gets no marker.
+        tag = ("  <- active"
+               if args.slot is None and m == info["active_mode"] else "")
         print(f"  mode {m} ({names[m] if m < len(names) else '?'}){tag}")
         for i in range(CONFIG_KEYS):
             cell = get_cell(blob, "key", m, i)
@@ -926,11 +972,49 @@ def cmd_selftest(args, link):
                     exc.status == bad and exc.fault and exc.fault[1] == off,
                     f"got {STATUS.get(exc.status)} fault {exc.fault}")
 
+    c.refuses("SLOT_READ_BEGIN on slot 9", STATUS_CODE["ERR_ARG"],
+              lambda: link.request("slot_read_begin", arg=9))
+    c.refuses("SLOT_WRITE on slot 9", STATUS_CODE["ERR_ARG"],
+              lambda: link.request("slot_write", arg=9))
+    # Slot before staged-ness: a nonsense argument is answered whatever state
+    # the transfer is in, which is the order every other slot verb uses.
+    c.refuses("SLOT_WRITE with nothing staged", STATUS_CODE["ERR_SEQUENCE"],
+              lambda: link.request("slot_write", arg=0))
+
     empty = next((i for i in range(info["slot_count"])
                   if not link.slot_info(i)["valid"]), None)
     if empty is not None:
-        c.refuses(f"loading empty slot {empty}", 0x09,
+        c.refuses(f"loading empty slot {empty}", STATUS_CODE["ERR_SLOT_EMPTY"],
                   lambda: link.request("load", arg=empty))
+        c.refuses(f"reading empty slot {empty}", STATUS_CODE["ERR_SLOT_EMPTY"],
+                  lambda: link.request("slot_read_begin", arg=empty))
+
+        # A read that changes nothing on the device must not be able to destroy
+        # a transfer in progress. Unlike LOAD, SLOT_READ_BEGIN refuses before it
+        # seizes the staging buffer -- so the read underneath survives it.
+        link.request("read_begin")
+        try:
+            link.request("slot_read_begin", arg=empty)
+        except ProtoError:
+            pass
+        _, idx, _ = link.request("read_chunk", arg=0)
+        c.check("a refused slot read leaves a read in progress alone", idx == 0)
+        link.request("abort")
+
+    filled = next((i for i in range(info["slot_count"])
+                   if link.slot_info(i)["valid"]), None)
+    if filled is not None:
+        stored = link.read_slot(filled)
+        c.check(f"slot {filled} reads without being loaded",
+                len(stored) == CONFIG_SIZE and
+                struct.unpack_from("<I", stored)[0] == CONFIG_MAGIC)
+        c.check("a second slot read is byte-identical", link.read_slot(filled) == stored)
+        # The whole point of the verb: nothing about what the board is running
+        # moved to let us look at a slot.
+        after = link.status()
+        c.check("reading a slot did not load it",
+                after["active_slot"] == info["active_slot"] and
+                link.read_config() == first)
 
     if not args.destructive:
         print(f"\n{c.n - c.failed}/{c.n} passed "
@@ -959,16 +1043,11 @@ def cmd_selftest(args, link):
     print(f"\nflash (slot {target}, "
           f"{'OCCUPIED -- will be restored' if was_occupied else 'empty'})")
 
-    # Capture the live config before touching anything, then the target slot's
-    # contents through it -- loading a slot is the only way to read one, so the
-    # live config is the vehicle and has to be put back afterwards.
+    # Capture the live config, then the target slot's contents -- directly now,
+    # rather than loading the slot over the live config and putting it back.
+    # SLOT_READ_BEGIN exists so that a backup costs the board nothing.
     live = link.read_config()
-    backup = None
-    if was_occupied:
-        link.request("load", arg=target)
-        backup = link.read_config()
-        link.write_config(live)
-        link.apply()
+    backup = link.read_slot(target) if was_occupied else None
 
     changed = set_cell(live, "key", 0, 0, (1, 0, 0x1E))  # HID_KEY_1
     # A random wait is the widest thing the config can hold, and the only field
@@ -994,6 +1073,45 @@ def cmd_selftest(args, link):
     link.request("load", arg=target)
     c.check("the saved slot reads back byte-identical", link.read_config() == changed,
             "what came out of flash is not what went in")
+
+    # --- editing a slot without loading it ---
+    #
+    # The verb pair this whole feature is for, and hardware is the only place
+    # the claim can actually be proven: flash moved, RAM did not.
+    running = link.read_config()
+    running_slot = link.status()["active_slot"]
+    edited = set_cell(changed, "key", 0, 1, (1, 0, 0x1F))  # HID_KEY_2
+    seq_before = link.slot_info(target)["seq"]
+    link.write_slot(target, edited)
+    c.check(f"slot {target} took the edit", link.read_slot(target) == edited)
+    c.check("the live config did not move", link.read_config() == running)
+    # The distinction from SAVE, which would have re-homed the active slot here.
+    c.check("the active slot did not move",
+            link.status()["active_slot"] == running_slot)
+    c.check("the slot's write counter advanced once",
+            link.slot_info(target)["seq"] == seq_before + 1)
+
+    c.refuses("a slot write whose payload fails its CRC", STATUS_CODE["ERR_CRC"],
+              lambda: (link.write_config(edited, crc=0xDEADBEEF),
+                       link.request("slot_write", arg=target)))
+    c.check("the slot survived the bad CRC", link.read_slot(target) == edited)
+
+    def bad_slot_write():
+        link.write_config(set_cell(edited, "key", 0, 0, (99, 0, 0)))
+        link.request("slot_write", arg=target)
+    try:
+        bad_slot_write()
+        c.check("a slot write validates before it commits", False, "it was accepted")
+    except ProtoError as exc:
+        c.check(f"a slot write rejects a bad cell at offset {OFF_KEY}",
+                exc.status == bad and exc.fault and exc.fault[1] == OFF_KEY,
+                f"got {STATUS.get(exc.status)} fault {exc.fault}")
+    c.check("nothing reached flash before validation",
+            link.read_slot(target) == edited)
+
+    # Put the slot back where the save test left it, so the stress count below
+    # and the restore at the end both still line up.
+    link.write_slot(target, changed)
 
     print(f"\nstress: 50 saves to slot {target}")
     t0 = time.time()
@@ -1048,17 +1166,25 @@ def main(argv=None):
     sub.add_parser("hello", help="the handshake, decoded")
     sub.add_parser("status", help="the same, without resetting a transfer")
     sub.add_parser("slots", help="the profile slot directory")
-    sub.add_parser("dump", help="the config, in the console's `d` format")
+    d = sub.add_parser("dump", help="the config, in the console's `d` format")
+    d.add_argument("--slot", type=int,
+                   help="dump this stored slot instead of the live config")
     sub.add_parser("apply", help="commit whatever is staged")
     sub.add_parser("abort", help="discard whatever is staged")
     sub.add_parser("defaults", help="reload the compiled defaults (RAM only)")
 
     r = sub.add_parser("read", help="read the config")
     r.add_argument("-o", "--out", help=f"save the raw {CONFIG_SIZE} bytes here")
+    r.add_argument("--slot", type=int,
+                   help="read this stored slot instead of the live config, "
+                        "without loading it")
 
     w = sub.add_parser("write", help="write a config back")
     w.add_argument("file")
     w.add_argument("--apply", action="store_true", help="commit it as well")
+    w.add_argument("--slot", type=int,
+                   help="commit into this slot's flash instead of the live "
+                        "config, leaving what the board is running alone")
 
     for verb, helptext in (("save", "persist the live config to a slot"),
                            ("load", "load a slot into the live config"),
