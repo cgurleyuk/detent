@@ -55,7 +55,10 @@ export class Session {
   status = $state<Connection>("disconnected");
   /** The last thing that went wrong, for the banner. Cleared on any success. */
   error = $state<string | null>(null);
-  /** True while a request is in flight, so buttons can disable themselves. */
+  /** True while the user is waiting on something, so controls can disable
+   *  themselves. Not "a frame is in flight": the 1 Hz poll runs quiet, because
+   *  a control that disables once a second is at best a flicker and at worst --
+   *  for a `<select>` -- a dropdown that closes as you reach for it. */
   busy = $state(false);
 
   /** `proto_info_t` from the last HELLO or STATUS. */
@@ -282,7 +285,7 @@ export class Session {
    * `slots[n].valid`, which is a cache. One refusal frame costs nothing, and
    * the device staying the authority is the house rule.
    */
-  async #readTarget(target: Target = this.target): Promise<void> {
+  async #readTarget(target: Target = this.target, quiet = false): Promise<void> {
     await this.#run(async (client) => {
       let config: Uint8Array;
       let empty = false;
@@ -312,7 +315,7 @@ export class Session {
       this.driftSlot = null;
       this.staleActive = false;
       this.fault = null;
-    });
+    }, quiet);
   }
 
   /**
@@ -324,19 +327,19 @@ export class Session {
    * what `drift` says, and naming the slot lets the banner say what happened
    * rather than guessing at a console edit.
    */
-  async refreshStatus(): Promise<void> {
+  async refreshStatus(quiet = false): Promise<void> {
     let moved = false;
     await this.#run(async (client) => {
       const was = this.info?.activeSlot;
       this.info = await client.status();
       moved = was !== undefined && this.info.activeSlot !== was;
-    });
+    }, quiet);
     if (!moved || !this.info) return;
 
     /* Each of these is its own queued request, never nested: `#serialize`
      * chains on a promise this call is already part of, so a `#run` inside a
      * `#run` would wait on itself forever. */
-    await this.refreshSlots();
+    await this.refreshSlots(quiet);
 
     if (this.target.kind === "slot") {
       /* Not drift. The profile on screen is not the one running -- that is the
@@ -355,7 +358,7 @@ export class Session {
 
     /* Nothing to lose, so follow it. A banner whose only sensible answer is
      * "re-read" is a worse version of re-reading. */
-    await this.#readTarget();
+    await this.#readTarget(this.target, quiet);
   }
 
   /*
@@ -393,11 +396,11 @@ export class Session {
     /* The whole "the slot moved" policy lives in refreshStatus(), including
      * the slot-list refresh. Comparing activeSlot here as well is how you get
      * half of it to fire. */
-    await this.refreshStatus();
+    await this.refreshStatus(true);
     this.error = banner;
   }
 
-  async refreshSlots(): Promise<void> {
+  async refreshSlots(quiet = false): Promise<void> {
     await this.#run(async (client) => {
       const count = this.info?.slotCount ?? 0;
       const slots: SlotInfo[] = [];
@@ -405,7 +408,7 @@ export class Session {
         slots.push(await client.slotInfo(slot));
       }
       this.slots = slots;
-    });
+    }, quiet);
   }
 
   /**
@@ -706,16 +709,25 @@ export class Session {
    * a user action starts instead, which is the only place that knows the
    * previous failure is no longer being looked at.
    */
-  async #run(action: (client: DetentClient) => Promise<void>): Promise<void> {
+  async #run(
+    action: (client: DetentClient) => Promise<void>,
+    quiet = false,
+  ): Promise<void> {
     const client = this.#client;
     if (!client) return;
-    this.busy = true;
+    /* `busy` means "the user is waiting on something", not "a frame is in
+     * flight". The 1 Hz status poll is a frame in flight once a second and the
+     * user is never waiting on it, so it runs quiet -- otherwise every control
+     * that disables on `busy` flickers at 1 Hz, and the one control where that
+     * is fatal rather than ugly is the target `<select>`: disabling a `<select>`
+     * closes its open dropdown, so the list vanishes as you reach for it. */
+    if (!quiet) this.busy = true;
     try {
       await this.#serialize(() => action(client));
     } catch (error) {
       this.error = describe(error);
     } finally {
-      this.busy = false;
+      if (!quiet) this.busy = false;
     }
   }
 }

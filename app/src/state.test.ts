@@ -196,6 +196,44 @@ describe("drift detection", () => {
     expect(session.info!.activeSlot).toBe(1);
   });
 
+  it("never claims `busy`, so a poll cannot close an open dropdown", async () => {
+    /* `busy` means the user is waiting on something, and nobody waits on a
+     * background poll. Every control that disables on it would otherwise
+     * flicker at 1 Hz -- and disabling a `<select>` closes its open dropdown,
+     * so the target list vanished as you reached for it. */
+    const { session, device } = await connected();
+    await twoProfiles(session);
+    device.latency = 5; // so the request is observably in flight
+
+    const quiet = session.refreshStatus(true);
+    expect(session.busy).toBe(false);
+    await quiet;
+    expect(session.busy).toBe(false);
+
+    // The same call on the user's behalf still says so, so nothing that should
+    // disable during real work stopped doing it.
+    const loud = session.refreshStatus();
+    expect(session.busy).toBe(true);
+    await loud;
+    expect(session.busy).toBe(false);
+  });
+
+  it("stays quiet through the auto-follow, which is the expensive path", async () => {
+    // status, then the slot list, then a whole config re-read -- all of it on
+    // the poll's back, and none of it the user's wait.
+    const { session, device } = await connected();
+    await twoProfiles(session);
+    device.latency = 2;
+    await session.client!.load(1);
+
+    const following = session.refreshStatus(true);
+    expect(session.busy).toBe(false);
+    await following;
+
+    expect(session.busy).toBe(false);
+    expect(session.info!.activeSlot).toBe(1);
+  });
+
   it("does not clear a banner nobody has read yet", async () => {
     // The auto-follow runs from a background poll, so it must leave `error`
     // exactly as it found it -- which is why #readTarget() exists apart from

@@ -300,9 +300,13 @@ buildable with no JavaScript toolchain.
   clean.** With edits on screen it is still the drift banner, and under a slot
   target it is neither: the bytes being edited did not move. The whole policy
   lives in `refreshStatus()`; `#pollOnce()` deliberately no longer compares
-  `activeSlot` itself, because half of it firing is worse than none. Note
-  `#serialize` chains on a promise the caller is part of, so a `#run` inside a
-  `#run` waits on itself — that path stays flat.
+  `activeSlot` itself, because half of it firing is worse than none. Two things
+  that path must keep: `#serialize` chains on a promise the caller is part of,
+  so a `#run` inside a `#run` waits on itself — it stays flat; and the poll runs
+  `#run(…, quiet)` so it never sets `busy`, which means "the user is waiting on
+  something", not "a frame is in flight". A poll that claimed `busy` disabled
+  every control once a second, and disabling a `<select>` closes its open
+  dropdown — so the target list vanished as you reached for it.
 - **Writing a slot the board is running never loads it.** Flash moves, RAM does
   not, and `staleActive` says so with a button. Loading runs `config_changed()`,
   which drops held keys and silences sounding notes; that is the user's call.
