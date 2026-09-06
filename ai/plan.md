@@ -558,10 +558,85 @@ Decisions, and why:
 Costs, measured against the previous commit: +704 bytes of flash, no RAM. The
 config is still 3288 bytes and still version 3.
 
+## Editing a slot without loading it (SLOT_READ_BEGIN, SLOT_WRITE)
+
+The app could only ever edit what the board was *running*. Reading was
+`config_active()` unconditionally and the only route into a slot was APPLY then
+SAVE, so "open slot 2 and change a binding" meant making the board play slot 2
+to look at it. `SlotManager.svelte` said so in its own header, and `tasks.md`
+had the missing verb as a Later item. Two appended verbs close it:
+`SLOT_READ_BEGIN` stages a stored slot, `SLOT_WRITE` commits the staging buffer
+into one.
+
+Decisions, and why:
+
+- **A pair, not just the read.** The read alone would have made slots
+  inspectable and still not editable — writing an edited slot would have gone
+  back through APPLY, which is exactly the disturbance the feature exists to
+  avoid. The verbs are only useful as a matched set.
+- **It costs no `PROTO_VERSION` bump.** Appending a command is what `proto.h`
+  said from the start a host learns about from HELLO and refuses if it does not
+  know. Same property `ACTION_SLOT` used on the config side, for the same
+  reason, and this time it was already written down.
+- **`SLOT_WRITE` is a sibling of `APPLY`, not a layer over it.** Same
+  staged-ness check, same CRC, same `config_validate()` returning the same
+  `config_fault_t` at the same offset. Only the last line differs. A config that
+  APPLY would refuse must not be able to reach flash by another door, and the
+  cheapest guarantee of that is for the two to be the same code in the same
+  order.
+- **`storage_write_slot()`, never `config_save()`.** `config_save()` sets
+  `active_slot` to the slot it wrote. The board carrying on untouched is the
+  entire point, so claiming the write moved it would be a lie the app then
+  draws.
+- **Neither verb calls `config_changed()`.** Not an oversight worth checking
+  twice: the actions layer holds pointers into the *live* config, and not one
+  byte of it moved. `gate_flash()` is still there, but only for the reason it
+  exists — 50 ms with interrupts off would strand a report — not because a
+  binding might be latched.
+- **`SLOT_READ_BEGIN` refuses before it seizes the staging buffer**, unlike
+  every other BEGIN. `do_read_begin()` had no refusals so the question never
+  came up, and `LOAD` aborts before its peek — but `LOAD` moves the live config
+  and this does not. A read that changes nothing must not cost a host the 41
+  chunks it already has. This is now pinned in `mock.ts` and in `selftest`,
+  because it is the kind of thing that would otherwise be re-decided by
+  accident.
+- **The console got `d <n>` too.** Two hundred-odd bytes, and it makes the read
+  path verifiable on hardware with nothing but `tio` before any host code
+  exists. Bare `d` is byte-for-byte what it was: that output has to stay a
+  re-typable picture of the running config.
+
+On the app side the shape that fell out is one field, not a third buffer:
+
+- **`session.target` is live or a slot, and `working` stays just bytes.**
+  Bindings, Macros and Backup never learned about slots at all — only
+  `#readTarget()` and `writeToDevice()` pick a verb. Backup became per-slot for
+  free.
+- **`dirty` had to stop meaning "you typed something".** It means "the target
+  does not hold what is on screen", which makes an empty slot dirty from the
+  moment it is targeted — and that is what lets one button create a slot from a
+  seed nobody edited. The old short-circuit on a null baseline would have
+  disabled Write in exactly that case.
+- **An empty slot seeds from the live config, not the compiled defaults.** The
+  app has no copy of the firmware's table and `mock.ts` is explicitly forbidden
+  from standing in for one; `DEFAULTS` is the only source and it would reload
+  the live config to get at them.
+- **A device slot switch is now followed rather than reported, when live and
+  clean.** A banner whose only sensible answer is "re-read" is a worse version
+  of re-reading. With edits on screen it is still the banner, and under a slot
+  target it is neither — the bytes being edited did not move. The policy lives
+  in `refreshStatus()` alone; it used to be half in `#pollOnce()`, and half of
+  it firing is worse than none.
+- **Writing the slot the board is running never loads it.** Flash moves, RAM
+  does not, and the app says so with a button rather than paying
+  `config_changed()`'s dropped keys and silenced notes on the user's behalf.
+
+Costs, measured against the previous commit: +528 bytes of flash, no RAM. The
+config is untouched — no format change, no migration, every saved slot and every
+`.detent` backup still valid.
+
 ## Next milestones
 
 The full staged plan is in `roadmap.md`, and every step of it has now landed in
 software. What remains is hardware verification of step 7 — the list is in
 `tasks.md` — and then the post-v1 items: a polled input-state verb for live key
-highlighting, a slot-payload read verb, a distinct PID, and firmware update from
-the app.
+highlighting, a distinct PID, and firmware update from the app.

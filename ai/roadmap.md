@@ -158,3 +158,9 @@ CRC to notice when the console has edited the board underneath it.
 Not yet run against hardware — see `tasks.md`. The mock proves the client and
 the contract agree with each other, which is not the same as agreeing with the
 board.
+
+One thing this step shipped without and has since gained: **a way to edit a
+profile the board is not running.** Reading was `config_active()` only, so the
+app showed slot metadata and nothing else. `SLOT_READ_BEGIN` and `SLOT_WRITE`
+were appended — no `PROTO_VERSION` bump, no config change — and the app grew an
+edit target. `plan.md` has the decisions.

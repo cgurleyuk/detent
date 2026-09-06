@@ -363,8 +363,26 @@ underneath a running scanner rather than about the wire.
   a switch loses no detents. `storage.c`'s "only ever on an explicit save or
   load" comment is now stale and should say so
 - **The app notices.** With the app connected, press the slot key: within a
-  second the banner names the slot the board moved to, rather than the write
-  path later reporting a generic drift
+  second the app *follows* the board onto the new profile — or, with unsaved
+  edits on screen, names the slot in the drift banner instead of the write path
+  later reporting a generic drift
+
+Editing a slot without loading it (`SLOT_READ_BEGIN` / `SLOT_WRITE`):
+
+- **`d 1` while running slot 0.** The dump prints slot 1's bindings, says
+  "stored; not loaded", and `s` confirms the board is still on slot 0. No mode
+  gets a `<- active` marker, because that is a fact about the board
+- **`detent_proto.py selftest --destructive` stays green**, including the new
+  half: flash moved and the live config did not, across a real 50 ms flash write
+- **`--slot` on the CLI.** `read --slot 1 -o p.detent`, then
+  `write p.detent --slot 2`, then `dump --slot 2` — byte-identical, and `hello`
+  still reports the same `active_slot` throughout
+- **In the app**, pick a slot in the write bar, rebind a key, write. The board
+  keeps typing the old binding; `load 1` at the console and the new one types
+- **Writing the running slot** raises the "still running the copy it loaded"
+  banner, and **Load it now** picks it up
+- **Hold a key and write to a slot** → the busy banner, and `slots` shows the
+  write counter did not move
 
 ## Later (staged plan in roadmap.md)
 
@@ -372,9 +390,6 @@ underneath a running scanner rather than about the wire.
 - **Live key highlighting.** Needs firmware: a polled `PROTO_CMD_INPUT_STATE`
   returning the matrix bitmap and encoder deltas, *not* a pushed event, so that
   "no unsolicited device frames ever" stays true
-- **A verb that reads a slot's payload without `LOAD`ing it.** Today the only
-  way to see what a slot holds is to load it over the live config, so the app
-  shows slot metadata only
 - A distinct PID (pid.codes, VID `0x1209`), so filters and udev rules stop
   matching every other Pico
 - Publishing the app to GitHub Pages, if handing someone a URL is ever worth the

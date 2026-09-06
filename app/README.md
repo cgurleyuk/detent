@@ -97,7 +97,7 @@ extension — that is what tells the compiler to process it. Hence
 src/proto/      the wire: frames, CRC, transport, client, and a mock device
 src/config/     the payload: cell access, the bind grammar, validation
 src/ui/         components
-src/state.svelte.ts   the session: connection, working copy, dirty tracking
+src/state.svelte.ts   the session: connection, edit target, working copy, dirty
 ```
 
 **`proto/transport.ts` is the seam.** Frames in, frames out, and nothing above it
@@ -136,6 +136,35 @@ Because the CDC console can edit the config behind this app's back,
 `PROTO_CMD_READ_BEGIN` returns a CRC-32 of the live config in a single frame.
 That is the drift check: compare it before writing, and offer to re-read rather
 than silently overwriting someone's console edit.
+
+### What is being edited
+
+`session.target` is either the live config or one of the four flash profiles,
+and it picks the verbs at both ends: `READ_BEGIN`/`APPLY` for live,
+`SLOT_READ_BEGIN`/`SLOT_WRITE` for a slot. A slot is read and written without
+loading it, so the board goes on running whatever it was running — that is the
+whole feature, and it is what "editing" means in the write bar's selector and in
+the Slots page's per-row **Edit**.
+
+Everything above that seam is target-agnostic. `working` is just bytes, so
+Bindings, Macros and Backup have no idea which config they are showing. Three
+things are worth knowing before changing any of it:
+
+- `dirty` means *the target does not hold what is on screen*, not *you typed
+  something*. An empty slot holds nothing, so it is dirty the moment it is
+  targeted — which is what lets one button create it from a seed.
+- That seed is a copy of the **live config**. This app has no copy of the
+  firmware's compiled defaults, and the verb that produces them would reload the
+  live config to get at them.
+- The board can change profiles on its own (a key bound to `ACTION_SLOT`). The
+  1 Hz `STATUS` poll catches it, and what happens next depends on the target: on
+  live with nothing to lose, the app just follows; on live with unsaved edits,
+  the drift banner; on a slot, nothing at all, because the bytes being edited
+  did not move.
+
+Writing a slot that happens to be the running one leaves flash and RAM
+disagreeing on purpose. The app says so and offers a `LOAD`; it never does it
+for you, because that runs `config_changed()`.
 
 ## Testing
 

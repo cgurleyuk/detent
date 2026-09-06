@@ -187,9 +187,24 @@ than throwing.
 second front end onto the same seam the console edits through, not a second path
 into the config. `src/proto.h` is a third wire format after `config.h` and
 `storage.h`, under the same rules. Two invariants worth keeping: nothing is
-applied before the `APPLY` verb, so every way a transfer can end badly costs
+applied before a *commit* verb, so every way a transfer can end badly costs
 nothing; and `rawhid_rx_frame()` runs in `tud_task()` context, so it copies and
 returns — printing there deadlocks against the stdio mutex.
+
+There are two commit verbs, not one, and the pair is the point.
+`SLOT_READ_BEGIN` stages a *stored* slot through `storage_slot_peek()` and
+`SLOT_WRITE` commits the staging buffer into a slot's flash, so a host can edit
+the profile in slot 2 while the board goes on playing slot 0. `SLOT_WRITE` is
+deliberately a sibling of `APPLY` rather than something layered on it — same
+CRC, same `config_validate()`, same `config_fault_t` — and deliberately not
+`config_save()`, which moves `active_slot` onto the slot it wrote. Neither verb
+calls `config_changed()`, and neither needs to: the actions layer holds pointers
+into the *live* config, and not one byte of it moved. Both were **appended**, so
+they cost no `PROTO_VERSION` bump — that is what `proto.h`'s "appending a
+command does not need a bump" was written to buy. Refusal order is contract:
+slot, then staged-ness, then the flash gates. And unlike every other
+buffer-seizing verb, `SLOT_READ_BEGIN` refuses *before* it seizes — a read that
+changes nothing must not cost a host the chunks it already has.
 
 Anything that writes the active config does it through `config_mutable()` and
 must then call `config_changed()`, which re-stamps the header and calls
@@ -268,7 +283,29 @@ buildable with no JavaScript toolchain.
   mutation would notify nothing.
 - **Explicit write, never auto-apply.** There is no partial-write verb, and
   every APPLY runs `config_changed()`. `READ_BEGIN`'s single-frame CRC is the
-  drift check against console edits, and it runs before every write.
+  drift check against console edits, and it runs before every write — which is
+  why it has to stay *before* `WRITE_BEGIN`, since under a slot target it is a
+  buffer-seizing `SLOT_READ_BEGIN`.
+- **`session.target` is what the editor points at**, live or one slot, and it is
+  the only thing that knows. `working` is just bytes, so Bindings, Macros and
+  Backup are all target-agnostic; only `#readTarget()` and `writeToDevice()`
+  pick a verb. Two consequences worth knowing before touching either: `dirty`
+  means "the target does not hold what is on screen", not "you typed
+  something" — which is why an empty slot is dirty from the moment it is
+  targeted, and how the write button can create one from a seed nobody edited;
+  and an empty slot is seeded from the **live config**, because this app has no
+  copy of the compiled defaults and `DEFAULTS` would reload the live config to
+  get at them.
+- **A device slot switch is followed, not reported — but only when live and
+  clean.** With edits on screen it is still the drift banner, and under a slot
+  target it is neither: the bytes being edited did not move. The whole policy
+  lives in `refreshStatus()`; `#pollOnce()` deliberately no longer compares
+  `activeSlot` itself, because half of it firing is worse than none. Note
+  `#serialize` chains on a promise the caller is part of, so a `#run` inside a
+  `#run` waits on itself — that path stays flat.
+- **Writing a slot the board is running never loads it.** Flash moves, RAM does
+  not, and `staleActive` says so with a button. Loading runs `config_changed()`,
+  which drops held keys and silences sounding notes; that is the user's call.
 - **`validate.ts` mirrors `config_validate()` exactly**, including the order
   checks run in, because the offset it reports has to be the offset the device
   would report. The device stays the authority; an `ERR_INVALID` offset goes
