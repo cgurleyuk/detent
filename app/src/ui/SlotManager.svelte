@@ -2,24 +2,39 @@
   /**
    * The four flash profile slots.
    *
-   * Metadata only, and that is a firmware limit rather than a choice: no verb
-   * reads a slot's payload without LOADing it over the live config, so showing
-   * what a slot contains would mean overwriting what is running to look at it.
-   * A read-without-load verb is on the list; until then this says what it knows
-   * and does not pretend otherwise.
+   * Two different things can be done to a slot from here, and keeping them
+   * apart is the whole point of the row: **Edit** points the editor at what the
+   * slot holds, changing nothing on the board; **Save here** overwrites the
+   * slot with what the board is *running*. The first is a read, the second is a
+   * write of somebody else's bytes, and confusing them is how you lose a
+   * profile.
    */
   import { SLOT_NONE } from "../proto/constants";
   import { session } from "../state.svelte";
+
+  interface Props {
+    /** Editing a slot replaces what every other page is showing, so the shell
+     *  gets told -- it is the thing that knows which page is open. */
+    onedit?: (slot: number) => void;
+  }
+
+  let { onedit }: Props = $props();
 
   /** Which slot's name is being edited, and the text so far. */
   let renaming = $state<number | null>(null);
   let draftName = $state("");
 
-  /** A destructive action waiting on confirmation: erasing, or loading over
-   *  unsaved edits. */
-  let confirming = $state<{ slot: number; what: "erase" | "load" | "use" } | null>(null);
+  /** A destructive action waiting on confirmation: erasing, or loading or
+   *  editing over unsaved edits. */
+  let confirming = $state<{ slot: number; what: "erase" | "load" | "use" | "edit" } | null>(
+    null,
+  );
 
   const info = $derived(session.info);
+
+  /** Is the editor already pointed at this slot? */
+  const isTarget = (slot: number) =>
+    session.target.kind === "slot" && session.target.slot === slot;
 
   function startRename(slot: number, current: string): void {
     renaming = slot;
@@ -32,22 +47,30 @@
     if (slot !== null) await session.renameSlot(slot, draftName);
   }
 
-  /** Loading throws away local edits, so ask first when there are any. */
-  function requestLoad(slot: number, what: "load" | "use"): void {
+  /** Loading and editing both throw away local edits, so ask first when there
+   *  are any. */
+  function request(slot: number, what: "load" | "use" | "edit"): void {
     if (session.dirty) {
       confirming = { slot, what };
     } else {
-      void (what === "load" ? session.loadSlot(slot) : session.useSlot(slot));
+      void act(slot, what);
+    }
+  }
+
+  async function act(slot: number, what: "erase" | "load" | "use" | "edit"): Promise<void> {
+    if (what === "erase") await session.eraseSlot(slot);
+    else if (what === "load") await session.loadSlot(slot);
+    else if (what === "use") await session.useSlot(slot);
+    else {
+      await session.setTarget({ kind: "slot", slot });
+      onedit?.(slot);
     }
   }
 
   async function confirmed(): Promise<void> {
     const pending = confirming;
     confirming = null;
-    if (!pending) return;
-    if (pending.what === "erase") await session.eraseSlot(pending.slot);
-    else if (pending.what === "load") await session.loadSlot(pending.slot);
-    else await session.useSlot(pending.slot);
+    if (pending) await act(pending.slot, pending.what);
   }
 </script>
 
@@ -57,7 +80,8 @@
     <p class="muted">
       Four sectors of flash, one config each. The board loads the boot slot at
       power-on; everything else is a place to keep a config you might come back
-      to.
+      to. <strong>Edit</strong> opens what a slot holds without loading it — the
+      board goes on running whatever it is running.
     </p>
   </header>
 
@@ -120,22 +144,39 @@
             {#if slot.isActive}
               <span class="tag active" title="the config running right now">running</span>
             {/if}
+            {#if isTarget(slot.slot)}
+              <span class="tag editing" title="what the editor is pointed at">editing</span>
+            {/if}
           </td>
 
           <td class="mono muted">{slot.valid ? slot.seq : ""}</td>
 
           <td class="actions">
-            <button onclick={() => session.saveToSlot(slot.slot)} disabled={session.busy}>
+            <button
+              class="primary"
+              onclick={() => request(slot.slot, "edit")}
+              disabled={session.busy || isTarget(slot.slot)}
+              title={slot.valid
+                ? "Edit what this slot holds. The board keeps running what it is running."
+                : "Start a new profile here, from a copy of what the board is running"}
+            >
+              {isTarget(slot.slot) ? "Editing" : "Edit"}
+            </button>
+            <button
+              onclick={() => session.saveToSlot(slot.slot)}
+              disabled={session.busy}
+              title="Overwrite this slot with the config the board is running"
+            >
               Save here
             </button>
             <button
-              onclick={() => requestLoad(slot.slot, "load")}
+              onclick={() => request(slot.slot, "load")}
               disabled={session.busy || !slot.valid}
             >
               Load
             </button>
             <button
-              onclick={() => requestLoad(slot.slot, "use")}
+              onclick={() => request(slot.slot, "use")}
               disabled={session.busy || !slot.valid || slot.isBoot}
               title="Load it and make it the slot that boots"
             >
@@ -182,6 +223,9 @@
         Erase slot {confirming.slot}? The config saved there is gone for good.
       {:else if confirming.slot === -1}
         Restore the compiled defaults? Your unsaved edits will be lost.
+      {:else if confirming.what === "edit"}
+        Edit slot {confirming.slot}? Your unsaved edits will be lost — they have
+        not been written anywhere.
       {:else}
         Load slot {confirming.slot}? Your unsaved edits will be lost.
       {/if}
@@ -299,6 +343,11 @@
   .tag.boot {
     color: var(--warn);
   }
+  .tag.editing {
+    color: var(--accent);
+    border-color: currentColor;
+  }
+
   .tag.active {
     color: var(--accent);
   }

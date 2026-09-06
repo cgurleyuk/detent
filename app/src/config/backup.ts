@@ -32,10 +32,18 @@ import { validateConfig } from "./validate";
 
 export const BACKUP_EXTENSION = ".detent";
 
-/** A name that says which board and when, so a folder of these is navigable. */
-export function backupFilename(boardId: string, when: Date): string {
+/**
+ * A name that says which board, which profile and when, so a folder of these is
+ * navigable.
+ *
+ * `slot` is the profile the bytes came from, omitted for the live config --
+ * once a slot can be backed up without loading it, four files from one board on
+ * one day are otherwise indistinguishable.
+ */
+export function backupFilename(boardId: string, when: Date, slot?: number): string {
   const stamp = when.toISOString().slice(0, 19).replace(/[:T]/g, "-");
-  return `detent-${boardId.slice(0, 8)}-${stamp}${BACKUP_EXTENSION}`;
+  const which = slot === undefined ? "" : `-slot${slot}`;
+  return `detent-${boardId.slice(0, 8)}${which}-${stamp}${BACKUP_EXTENSION}`;
 }
 
 /** Hand the config to the browser as a download. */

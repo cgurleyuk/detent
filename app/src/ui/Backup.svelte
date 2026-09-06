@@ -2,9 +2,13 @@
   /**
    * Saving a config to a file and bringing one back.
    *
-   * A restore only fills the working copy; it still takes "Write to board" to
+   * A restore only fills the working copy; it still takes an explicit write to
    * put it anywhere. That is on purpose — opening a file should never be the
    * thing that changes what a key does.
+   *
+   * Both halves follow the editor's target without knowing it: `session.working`
+   * is the profile on screen, so this saves and restores a stored slot exactly
+   * as it does the live config. Only the wording has to say which.
    */
   import {
     BACKUP_EXTENSION,
@@ -24,9 +28,21 @@
   const config = $derived(session.working);
   const commands = $derived(config ? toBindCommands(config) : "");
 
+  const target = $derived(session.target);
+  const writeLabel = $derived(
+    target.kind === "live" ? "Write to board" : `Write to slot ${target.slot}`,
+  );
+
   function save(): void {
     if (!config) return;
-    downloadConfig(config, backupFilename(session.info?.boardId ?? "board", new Date()));
+    downloadConfig(
+      config,
+      backupFilename(
+        session.info?.boardId ?? "board",
+        new Date(),
+        target.kind === "slot" ? target.slot : undefined,
+      ),
+    );
   }
 
   async function restore(event: Event): Promise<void> {
@@ -62,7 +78,9 @@
       A <code>{BACKUP_EXTENSION}</code> file is the config exactly as the board holds
       it — the same {config?.length ?? 0} bytes, nothing wrapped around them. That
       is what makes a restore byte-identical, and it is the same file
-      <code>scripts/detent_proto.py</code> reads and writes.
+      <code>scripts/detent_proto.py</code> reads and writes. This page acts on
+      {target.kind === "live" ? "the live config" : `slot ${target.slot}`}, the
+      same thing the editor is showing.
     </p>
   </header>
 
@@ -89,7 +107,7 @@
     <p class="banner error">{restoreError}</p>
   {:else if restored}
     <p class="banner ok">
-      Loaded. Check it over, then <strong>Write to board</strong> to apply it.
+      Loaded. Check it over, then <strong>{writeLabel}</strong> to apply it.
     </p>
   {/if}
 

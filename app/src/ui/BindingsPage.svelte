@@ -39,7 +39,9 @@
         title={m === 0 ? "the HID layer" : "the MIDI layer"}
       >
         mode {m}
-        {#if session.info?.activeMode === m}
+        {#if session.target.kind === "live" && session.info?.activeMode === m}
+          <!-- Which layer is live is a fact about the running config. Editing a
+               stored profile, it would be pointing at a different config. -->
           <span class="live" title="the layer the board is in right now">●</span>
         {/if}
       </button>

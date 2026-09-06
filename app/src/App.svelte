@@ -51,6 +51,14 @@
   });
 
   $effect(() => {
+    // Nor should switching to another config: the same cell in a different
+    // profile is a different binding, and the editor pane would go on showing
+    // the old one until something else was clicked.
+    session.target;
+    selected = null;
+  });
+
+  $effect(() => {
     // A rejection is more useful with the offending cell already open, and on
     // the page that shows it.
     const where = session.fault?.where;
@@ -85,7 +93,7 @@
         {#if section === "macros"}
           <MacroEditor />
         {:else if section === "slots"}
-          <SlotManager />
+          <SlotManager onedit={() => (section = "bindings")} />
         {:else}
           <Backup />
         {/if}

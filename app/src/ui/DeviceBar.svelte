@@ -59,6 +59,15 @@
       {#if !info.inputIdle}
         <span class="tag warn" title="a key is held or a macro is playing">busy</span>
       {/if}
+      {#if session.target.kind === "slot"}
+        <!-- Only shown off-live, so absence means "you are editing what the
+             board is running" and the exceptional case is loud on every page.
+             The slot number here is the one being *edited*; the one beside it
+             is the one being run, and they are allowed to differ. -->
+        <span class="tag editing" title="the editor is pointed at a stored profile">
+          editing slot {session.target.slot}
+        </span>
+      {/if}
       {#if session.dirty}
         <span class="tag dirty">unsaved edits</span>
       {/if}
@@ -165,6 +174,9 @@
     color: var(--warn);
   }
   .tag.dirty {
+    color: var(--accent);
+  }
+  .tag.editing {
     color: var(--accent);
   }
 

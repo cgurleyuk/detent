@@ -55,6 +55,12 @@ describe("backupFilename", () => {
     const name = backupFilename("e66038b713878e29", new Date("2026-08-17T01:02:03Z"));
     expect(name).toBe("detent-e66038b7-2026-08-17-01-02-03.detent");
   });
+
+  it("names the profile when the bytes came from a slot", () => {
+    // Four backups from one board on one day are otherwise indistinguishable.
+    const name = backupFilename("e66038b713878e29", new Date("2026-08-17T01:02:03Z"), 2);
+    expect(name).toBe("detent-e66038b7-slot2-2026-08-17-01-02-03.detent");
+  });
 });
 
 describe("toBindCommands", () => {
