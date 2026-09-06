@@ -57,7 +57,7 @@ static void print_help(void) {
     printf("commands (Enter-terminated):\n");
     printf("  ?         this help\n");
     printf("  s         current state (keys held, encoder positions)\n");
-    printf("  d         dump the active config\n");
+    printf("  d [n]     dump the active config, or what slot n holds\n");
     printf("  m         cycle the mode (binding layer)\n");
     printf("  r         reset the device\n");
     printf("  b         reboot into BOOTSEL (USB mass storage) for reflashing\n");
@@ -201,13 +201,20 @@ static void print_slot_ref(uint8_t slot) {
     }
 }
 
-static void print_config(void) {
-    const detent_config_t *cfg = config_active();
-
+/*
+ * `cfg` rather than always config_active(), so `d <n>` can show what a slot
+ * holds without loading it over what the board is running -- storage_slot_peek()
+ * reads it where it lies in flash. `from` is what to say it came from, which a
+ * config in flash cannot answer for itself.
+ */
+static void print_config(const detent_config_t *cfg, uint8_t from, bool live) {
     printf("config: magic=%s v%u size=%u (built %u), from ",
            cfg->magic == CONFIG_MAGIC ? "ok" : "BAD",
            cfg->version, cfg->size, (unsigned)sizeof(detent_config_t));
-    print_slot_ref(config_slot());
+    print_slot_ref(from);
+    if (!live) {
+        printf(" (stored; not loaded)");
+    }
     printf("\n");
     printf("  default mode %u, midi ch %u vel %u cc %s\n",
            cfg->default_mode, cfg->midi_channel + 1u, cfg->midi_velocity,
@@ -215,7 +222,7 @@ static void print_config(void) {
 
     for (uint m = 0; m < MODE_COUNT; m++) {
         printf("  mode %u (%s)%s\n", m, mode_name((uint8_t)m),
-               m == actions_mode() ? "  <- active" : "");
+               (live && m == actions_mode()) ? "  <- active" : "");
 
         for (uint i = 0; i < CONFIG_KEYS; i++) {
             printf("    r%uc%u  ", i / MATRIX_COLS, i % MATRIX_COLS);
@@ -624,6 +631,32 @@ static bool parse_action(char **tok, uint n, action_t *out) {
 
 /* --- Commands ------------------------------------------------------------- */
 
+/*
+ * `d` dumps what the board is running; `d <n>` dumps what slot n holds, without
+ * touching either the live config or the active slot. Bare `d` keeps its exact
+ * output, because the dump has to stay a re-typable picture of the running
+ * config and `bind` has to keep parsing every line of it back.
+ */
+static void cmd_dump(char **tok, uint n) {
+    if (n < 2) {
+        print_config(config_active(), config_slot(), true);
+        return;
+    }
+
+    uint8_t slot;
+    if (!parse_slot(tok[1], &slot)) {
+        return;
+    }
+    const detent_config_t *cfg = storage_slot_peek(slot);
+    if (!cfg) {
+        /* Empty and corrupt are one state everywhere else in this tree, so
+         * they read as one here too. */
+        printf("slot %u holds nothing this firmware can use\n", slot);
+        return;
+    }
+    print_config(cfg, slot, false);
+}
+
 static void cmd_save(char **tok, uint n) {
     uint8_t slot;
     if (n >= 2) {
@@ -817,7 +850,7 @@ static void handle_line(char *line) {
     } else if (!strcmp(c, "s")) {
         print_state();
     } else if (!strcmp(c, "d")) {
-        print_config();
+        cmd_dump(tok, n);
     } else if (!strcmp(c, "m")) {
         /* Through actions_set_mode(), never by assignment: the switch has to
          * release whatever the outgoing layer was holding. */

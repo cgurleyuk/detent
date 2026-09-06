@@ -66,13 +66,15 @@ the board does not reach WSL2 without usbipd-win, and never open the port at 120
 baud unless you want BOOTSEL.
 
 Commands are line-based (Enter-terminated) and the console echoes what you type:
-`?` help, `s` state, `d` dump config, `m` cycle mode, `r` reset, `b` BOOTSEL;
+`?` help, `s` state, `d [n]` dump config, `m` cycle mode, `r` reset, `b` BOOTSEL;
 `slots`, `save [n]`, `load <n>`, `use <n>`, `name <n> <text>`, `erase <n>`,
 `defaults`; `set mode|ch|vel|ccrel <v>` and `bind <mode> <input> <spec>`. Edits
 are live immediately and lost on power-cycle until `save`. A `<spec>` of
 `slot <n|next|prev>` binds profile switching to an input — the same thing `load`
 does, so it is RAM-only and leaves the boot slot alone; the console prints a
-`slot -> ` line whenever a key moves it.
+`slot -> ` line whenever a key moves it. `d <n>` dumps what a *slot* holds
+without loading it, and says so; bare `d` is unchanged, because that output has
+to stay a re-typable picture of the running config.
 
 Host protocol: `./scripts/detent_proto.py hello|dump|bind|save|selftest` (needs
 `pip install hidapi`, and a udev rule on Linux — both in the script's docstring).
