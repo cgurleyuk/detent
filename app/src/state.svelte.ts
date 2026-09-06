@@ -33,6 +33,7 @@ import {
   type Step,
   type Table,
 } from "./config/cells";
+import { blankConfig } from "./config/blank";
 import { validateConfig } from "./config/validate";
 
 export type Connection = "disconnected" | "connecting" | "connected";
@@ -82,11 +83,11 @@ export class Session {
 
   /**
    * The targeted slot holds nothing, so `deviceCopy` is a *seed* rather than a
-   * copy of it.
+   * copy of it -- an empty profile, from `blankConfig()`.
    *
-   * Seeded from the live config, because this app has no copy of the firmware's
-   * compiled defaults and the one verb that produces them (DEFAULTS) would
-   * reload the live config to get at them.
+   * Deliberately not a copy of the live config: a new profile that is silently
+   * a duplicate of the running one is easy to write back without noticing, and
+   * building a MIDI-only profile would start by deleting sixteen bindings.
    */
   targetEmpty = $state(false);
 
@@ -298,8 +299,9 @@ export class Session {
           if (!(error instanceof ProtoError && error.status === STATUS.ERR_SLOT_EMPTY)) {
             throw error;
           }
-          // Nothing saved there yet, so start from what the board is running.
-          config = await client.readConfig();
+          // Nothing saved there yet, so start from an empty profile. No round
+          // trip: the board has nothing to tell us about a slot that is blank.
+          config = blankConfig();
           empty = true;
         }
       }

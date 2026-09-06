@@ -89,7 +89,7 @@
     {#if onSlot && session.targetEmpty}
       <strong>Slot {slot} is empty.</strong>
       <span class="muted">
-        This is a copy of what the board is running — writing it creates the slot.
+        Nothing is bound yet — build it up and write it, and the slot is created.
       </span>
     {:else if session.dirty && onSlot}
       <strong>Unsaved edits to slot {slot}.</strong>
@@ -115,7 +115,7 @@
 
   <div class="actions">
     <button onclick={() => session.revert()} disabled={!session.dirty || session.busy}>
-      {onSlot && session.targetEmpty ? "Reset to the running config" : "Discard"}
+      {onSlot && session.targetEmpty ? "Start over" : "Discard"}
     </button>
 
     {#if onSlot}

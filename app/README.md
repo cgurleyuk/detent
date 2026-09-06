@@ -153,9 +153,11 @@ things are worth knowing before changing any of it:
 - `dirty` means *the target does not hold what is on screen*, not *you typed
   something*. An empty slot holds nothing, so it is dirty the moment it is
   targeted — which is what lets one button create it from a seed.
-- That seed is a copy of the **live config**. This app has no copy of the
-  firmware's compiled defaults, and the verb that produces them would reload the
-  live config to get at them.
+- That seed is **blank** — every binding `ACTION_NONE`, every macro slot empty,
+  and the settings block at the firmware's values so the first note bound is not
+  silent at velocity 0. Not a copy of the live config, which makes a "new"
+  profile that is quietly a duplicate; and not the compiled defaults, which this
+  app has no copy of and could only get by reloading the live config.
 - The board can change profiles on its own (a key bound to `ACTION_SLOT`). The
   1 Hz `STATUS` poll catches it, and what happens next depends on the target: on
   live with nothing to lose, the app just follows; on live with unsaved edits,

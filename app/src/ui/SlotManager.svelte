@@ -158,7 +158,7 @@
               disabled={session.busy || isTarget(slot.slot)}
               title={slot.valid
                 ? "Edit what this slot holds. The board keeps running what it is running."
-                : "Start a new profile here, from a copy of what the board is running"}
+                : "Start a new profile here, with nothing bound"}
             >
               {isTarget(slot.slot) ? "Editing" : "Edit"}
             </button>

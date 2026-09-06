@@ -616,10 +616,14 @@ On the app side the shape that fell out is one field, not a third buffer:
   moment it is targeted — and that is what lets one button create a slot from a
   seed nobody edited. The old short-circuit on a null baseline would have
   disabled Write in exactly that case.
-- **An empty slot seeds from the live config, not the compiled defaults.** The
-  app has no copy of the firmware's table and `mock.ts` is explicitly forbidden
-  from standing in for one; `DEFAULTS` is the only source and it would reload
-  the live config to get at them.
+- **An empty slot seeds blank.** Not the live config: a new profile that is
+  silently a duplicate of the running one is easy to write back without
+  noticing, and a MIDI-only profile would start by deleting sixteen hex-digit
+  bindings. Not the compiled defaults either, and that one is a constraint
+  rather than a taste — the app has no copy of the firmware's table, `mock.ts`
+  is explicitly forbidden from standing in for one, and `DEFAULTS` is the only
+  source but reloads the live config to produce them. Blank costs no round trip
+  at all, since there is nothing in an empty slot to read.
 - **A device slot switch is now followed rather than reported, when live and
   clean.** A banner whose only sensible answer is "re-read" is a worse version
   of re-reading. With edits on screen it is still the banner, and under a slot

@@ -8,7 +8,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { ACTION, CONFIG_SIZE, FAULT, MACRO_OP, OFF, SLOT_NONE } from "./proto/constants";
+import { ACTION, CMD, CONFIG_SIZE, FAULT, MACRO_OP, OFF, SLOT_NONE } from "./proto/constants";
+import { blankConfig } from "./config/blank";
 import { MockDevice } from "./proto/mock";
 import { Session } from "./state.svelte";
 import { cellOffset, getCell, readMacro, setCell, setStep } from "./config/cells";
@@ -461,13 +462,16 @@ describe("editing a slot", () => {
     expect(session.info!.bootSlot).toBe(before.bootSlot);
   });
 
-  it("seeds an empty slot from the running config, dirty from the start", async () => {
+  it("seeds an empty slot blank, dirty from the start", async () => {
     const { session, device } = await connected();
     const live = session.deviceCopy!.slice();
 
     await session.setTarget({ kind: "slot", slot: 2 });
     expect(session.targetEmpty).toBe(true);
-    expect(session.working).toEqual(live);
+    expect(session.working).toEqual(blankConfig());
+    // Specifically *not* a copy of what the board is running: a new profile
+    // that is silently a duplicate is easy to write back without noticing.
+    expect(session.working).not.toEqual(live);
     // Nothing was typed, but the slot does not hold this, so it is dirty --
     // which is what makes the write button able to create it.
     expect(session.dirty).toBe(true);
@@ -475,18 +479,26 @@ describe("editing a slot", () => {
     expect(await session.writeToDevice()).toBe(true);
     expect(session.targetEmpty).toBe(false);
     expect(session.dirty).toBe(false);
-    expect(device.slotPayload(2)).toEqual(live);
+    expect(device.slotPayload(2)).toEqual(blankConfig());
+  });
+
+  it("seeds without asking the board anything", async () => {
+    // There is nothing in an empty slot to read, so a blank seed is local.
+    const { session, device } = await connected();
+    device.log.length = 0;
+    await session.setTarget({ kind: "slot", slot: 2 });
+    // One refusal, and that is all: SLOT_READ_BEGIN answering ERR_SLOT_EMPTY.
+    expect(device.log.map((f) => f.cmd)).toEqual([CMD.SLOT_READ_BEGIN]);
   });
 
   it("discards back to the seed, and stays dirty", async () => {
     const { session } = await connected();
-    const live = session.deviceCopy!.slice();
 
     await session.setTarget({ kind: "slot", slot: 2 });
-    session.editCell("key", 0, 0, { type: ACTION.NONE, arg8: 0, arg16: 0 });
+    session.editCell("key", 0, 0, { type: ACTION.KEY, arg8: 0, arg16: 0x04 });
     session.revert();
 
-    expect(session.working).toEqual(live);
+    expect(session.working).toEqual(blankConfig());
     expect(session.dirty).toBe(true);
   });
 

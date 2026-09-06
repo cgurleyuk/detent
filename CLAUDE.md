@@ -293,9 +293,14 @@ buildable with no JavaScript toolchain.
   means "the target does not hold what is on screen", not "you typed
   something" — which is why an empty slot is dirty from the moment it is
   targeted, and how the write button can create one from a seed nobody edited;
-  and an empty slot is seeded from the **live config**, because this app has no
-  copy of the compiled defaults and `DEFAULTS` would reload the live config to
-  get at them.
+  and an empty slot is seeded **blank** (`config/blank.ts`), not from the live
+  config — a new profile that is silently a duplicate of the running one is easy
+  to write back without noticing. Not the compiled defaults either, and that is
+  a constraint rather than a preference: this app has no copy of them, and
+  `DEFAULTS` would reload the live config to produce them. `blank.ts` duplicates
+  `config.c`'s settings block (velocity 100, not 0, or the first note bound is
+  silent) and nothing checks that, because the firmware does not put its
+  defaults on the wire.
 - **A device slot switch is followed, not reported — but only when live and
   clean.** With edits on screen it is still the drift banner, and under a slot
   target it is neither: the bytes being edited did not move. The whole policy
