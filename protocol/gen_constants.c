@@ -304,6 +304,8 @@ int main(void)
     NUM(6, PROTO_CMD_USE);
     NUM(6, PROTO_CMD_ERASE);
     NUM(6, PROTO_CMD_NAME);
+    NUM(6, PROTO_CMD_SLOT_READ_BEGIN);
+    NUM(6, PROTO_CMD_SLOT_WRITE);
     group_close(4);
 
     group_open(4, "proto_status");

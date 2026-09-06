@@ -165,7 +165,9 @@
       "PROTO_CMD_LOAD": 50,
       "PROTO_CMD_USE": 51,
       "PROTO_CMD_ERASE": 52,
-      "PROTO_CMD_NAME": 53
+      "PROTO_CMD_NAME": 53,
+      "PROTO_CMD_SLOT_READ_BEGIN": 54,
+      "PROTO_CMD_SLOT_WRITE": 55
     },
     "proto_status": {
       "PROTO_OK": 0,

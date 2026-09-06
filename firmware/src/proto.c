@@ -159,8 +159,15 @@ static uint8_t do_slot_info(const proto_frame_t *req, proto_frame_t *r) {
     return reply(r, PROTO_OK);
 }
 
-static uint8_t do_read_begin(proto_frame_t *r) {
-    memcpy(stage, config_active(), sizeof(stage));
+/*
+ * Stage `src` for reading and answer with its size and CRC.
+ *
+ * Shared by both read verbs so the only difference between reading the live
+ * config and reading a stored slot is which pointer arrives here -- the chunk
+ * path, the CRC and the state transition cannot drift apart.
+ */
+static uint8_t stage_for_read(const detent_config_t *src, proto_frame_t *r) {
+    memcpy(stage, src, sizeof(stage));
     stage_len = (uint16_t)sizeof(stage);
     stage_crc = storage_crc32(stage, stage_len);
     stage_cursor = 0;
@@ -170,6 +177,37 @@ static uint8_t do_read_begin(proto_frame_t *r) {
     memcpy(r->data, &stage_crc, sizeof(stage_crc));
     r->len = sizeof(stage_crc);
     return reply(r, PROTO_OK);
+}
+
+static uint8_t do_read_begin(proto_frame_t *r) {
+    return stage_for_read(config_active(), r);
+}
+
+/*
+ * Read a stored slot without loading it, so a host can edit the profile in slot
+ * 2 while the board goes on playing slot 0.
+ *
+ * storage_slot_peek() reads the payload where it lies in XIP rather than
+ * copying it, which is exactly why it exists: the staging buffer is the only
+ * 2.2 KB this needs, and it is already here.
+ *
+ * Both refusals come before the buffer is seized. A read that changes nothing
+ * on the device must not be able to destroy a transfer in progress -- the same
+ * property do_read_chunk()'s ERR_ARG already has. LOAD aborts before its peek,
+ * but LOAD moves the live config and this does not.
+ */
+static uint8_t do_slot_read_begin(const proto_frame_t *req, proto_frame_t *r) {
+    uint8_t slot;
+    uint8_t err;
+    if (!arg_slot(req, r, &slot, &err)) {
+        return err;
+    }
+
+    const detent_config_t *src = storage_slot_peek(slot);
+    if (!src) {
+        return reply(r, PROTO_ERR_SLOT_EMPTY);
+    }
+    return stage_for_read(src, r);
 }
 
 static uint8_t do_read_chunk(const proto_frame_t *req, proto_frame_t *r) {
@@ -274,6 +312,63 @@ static uint8_t do_apply(proto_frame_t *r) {
     return reply(r, PROTO_OK);
 }
 
+/*
+ * Commit the staging buffer to a slot's flash, leaving the live config alone.
+ *
+ * The write-side twin of do_slot_read_begin(), and deliberately a sibling of
+ * do_apply() rather than something layered on it: same staged-ness check, same
+ * CRC, same config_validate() reporting the same config_fault_t, so a host
+ * cannot get a config into flash that APPLY would have refused. Only the last
+ * step differs -- storage_write_slot() instead of a copy over the live config.
+ *
+ * Not config_save(), which sets active_slot to the slot it wrote. The board
+ * going on running exactly what it was running is the entire point of this
+ * verb, so claiming the write moved it would be a lie a host then draws.
+ *
+ * Nothing calls config_changed(), and nothing needs to: the actions layer
+ * holds pointers into the *live* config, and not one byte of it moved. That is
+ * also why this verb needs no more gating than the flash write itself does --
+ * gate_flash()'s actions_input_idle() is here because 50 ms with interrupts off
+ * would strand a report, not because a binding might be latched.
+ *
+ * Refusal order is the contract, and hosts pin it: slot, then staged-ness, then
+ * the flash gates, then CRC, then semantics. A failed flash write leaves the
+ * buffer staged on purpose -- a retry is then one frame rather than the 42 it
+ * took to fill it.
+ */
+static uint8_t do_slot_write(const proto_frame_t *req, proto_frame_t *r) {
+    uint8_t slot;
+    uint8_t err;
+    if (!arg_slot(req, r, &slot, &err)) {
+        return err;
+    }
+    if (state != PROTO_STATE_STAGED) {
+        return reply(r, PROTO_ERR_SEQUENCE);
+    }
+    if (!gate_flash(r, &err)) {
+        return err;
+    }
+    if (storage_crc32(stage, stage_len) != stage_crc) {
+        abort_transfer();
+        return reply(r, PROTO_ERR_CRC);
+    }
+
+    config_fault_t fault;
+    const detent_config_t *cfg = (const detent_config_t *)(const void *)stage;
+    if (!config_validate(cfg, &fault)) {
+        abort_transfer();
+        memcpy(r->data, &fault, sizeof(fault));
+        r->len = sizeof(fault);
+        return reply(r, PROTO_ERR_INVALID);
+    }
+
+    if (!storage_write_slot(slot, cfg)) {
+        return reply(r, PROTO_ERR_STORAGE);
+    }
+    abort_transfer();
+    return reply(r, PROTO_OK);
+}
+
 static uint8_t do_name(const proto_frame_t *req, proto_frame_t *r) {
     uint8_t slot;
     uint8_t err;
@@ -336,6 +431,14 @@ static void handle(const proto_frame_t *req, proto_frame_t *r) {
 
     case PROTO_CMD_READ_BEGIN:
         last_status = do_read_begin(r);
+        return;
+
+    case PROTO_CMD_SLOT_READ_BEGIN:
+        last_status = do_slot_read_begin(req, r);
+        return;
+
+    case PROTO_CMD_SLOT_WRITE:
+        last_status = do_slot_write(req, r);
         return;
 
     case PROTO_CMD_READ_CHUNK:

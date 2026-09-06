@@ -119,6 +119,29 @@ enum proto_cmd {
 
     /* arg = slot, data[0..STORAGE_NAME_LEN) = NUL-padded label. Flash write. */
     PROTO_CMD_NAME = 0x35,
+
+    /* arg = slot. Snapshot a *stored* slot into the staging buffer, without
+     * loading it over the live config. READ_CHUNK drains it exactly as it
+     * drains a READ_BEGIN, and nothing about what the board is running moves.
+     * Reply: arg = byte count, data[0..4) = CRC-32 of the snapshot.
+     *
+     * Reads flash where it lies through XIP, so despite the name this is not a
+     * flash *write* and carries none of their timing -- a host can use a short
+     * timeout. Unlike every other buffer-seizing verb it refuses before it
+     * seizes: a bad slot or an empty one leaves a transfer in progress alone,
+     * because a read that changes nothing must not cost a host the chunks it
+     * already has. */
+    PROTO_CMD_SLOT_READ_BEGIN = 0x36,
+
+    /* arg = slot. Commit the staging buffer straight to a slot's flash: the
+     * write-side twin of SLOT_READ_BEGIN, and an alternative to APPLY rather
+     * than a step after it. Same CRC check and same config_validate(), so a
+     * refusal costs exactly what APPLY's does; the difference is where the
+     * bytes land. The live config, the active slot and the boot slot all stay
+     * where they are -- which is what lets a host edit a profile the board is
+     * not running, and why this is not SAVE (config_save() moves active_slot
+     * to the slot it wrote). Flash write. */
+    PROTO_CMD_SLOT_WRITE = 0x37,
 };
 
 /* --- Status ---------------------------------------------------------------- */
