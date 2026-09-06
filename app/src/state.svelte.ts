@@ -37,6 +37,19 @@ import { validateConfig } from "./config/validate";
 
 export type Connection = "disconnected" | "connecting" | "connected";
 
+/**
+ * What the editor is pointed at.
+ *
+ * "live" is the config the board is running -- RAM, changed by APPLY. A slot is
+ * one of the flash profiles, which the board may or may not currently be
+ * running, and which is read and written without disturbing it either way.
+ */
+export type Target = { kind: "live" } | { kind: "slot"; slot: number };
+
+export function targetLabel(target: Target): string {
+  return target.kind === "live" ? "the live config" : `slot ${target.slot}`;
+}
+
 export class Session {
   /** Where the connection is in its lifecycle. */
   status = $state<Connection>("disconnected");
@@ -49,10 +62,40 @@ export class Session {
   info = $state<DeviceInfo | null>(null);
   slots = $state<SlotInfo[]>([]);
 
-  /** Exactly what the board last told us it has. Never edited. */
+  /** Exactly what the board last gave us *for `target`*. Never edited. */
   deviceCopy = $state.raw<Uint8Array | null>(null);
   /** What the editor is changing. Written to the board only on demand. */
   working = $state.raw<Uint8Array | null>(null);
+
+  /**
+   * What the editor is pointed at: the live config, or a flash profile.
+   *
+   * Everything above this line is target-agnostic -- `working` is just bytes,
+   * and Bindings, Macros and Backup all edit it without caring where it came
+   * from. Only the two ends know: `#readTarget()` picks the read verb and
+   * `writeToDevice()` picks the commit verb.
+   */
+  target = $state.raw<Target>({ kind: "live" });
+
+  /**
+   * The targeted slot holds nothing, so `deviceCopy` is a *seed* rather than a
+   * copy of it.
+   *
+   * Seeded from the live config, because this app has no copy of the firmware's
+   * compiled defaults and the one verb that produces them (DEFAULTS) would
+   * reload the live config to get at them.
+   */
+  targetEmpty = $state(false);
+
+  /**
+   * A slot write landed on the slot the board is running, so flash now holds
+   * the edit and RAM still holds the copy the board loaded earlier.
+   *
+   * Reported, never resolved automatically: the fix is a LOAD, which runs the
+   * firmware's `config_changed()` and so drops every held key and silences
+   * every sounding note. That is the user's call to make.
+   */
+  staleActive = $state(false);
 
   /** Which binding layer the UI is showing. Independent of the board's own
    *  active mode -- looking at the MIDI layer must not switch the board into
@@ -125,10 +168,19 @@ export class Session {
     return this.#client;
   }
 
-  /** Unsaved edits: the working copy differs from what the board has. */
+  /**
+   * Unsaved edits: the working copy differs from what the target holds.
+   *
+   * Note what this means rather than what it looks like -- "the target does not
+   * hold what is on screen", not "you typed something". An empty slot holds
+   * nothing at all, so it is dirty from the moment it is targeted, and that is
+   * exactly what lets the write button create it from a seed nobody edited.
+   */
   dirty = $derived.by(() => {
     const { working, deviceCopy } = this;
-    if (!working || !deviceCopy) return false;
+    if (!working) return false;
+    if (this.targetEmpty) return true;
+    if (!deviceCopy) return false;
     if (working.length !== deviceCopy.length) return true;
     return !working.every((byte, i) => byte === deviceCopy[i]);
   });
@@ -192,21 +244,70 @@ export class Session {
     this.slots = [];
     this.deviceCopy = null;
     this.working = null;
+    this.target = { kind: "live" };
+    this.targetEmpty = false;
+    this.staleActive = false;
     this.isMock = false;
     this.status = "disconnected";
   }
 
   /* --- Reading ------------------------------------------------------------ */
 
-  /** Re-read the whole config, discarding local edits. */
+  /** Re-read whatever the target holds, discarding local edits. */
   async reload(): Promise<void> {
     this.error = null;
+    await this.#readTarget();
+  }
+
+  /**
+   * Point the editor at something else and read it.
+   *
+   * Discards local edits by definition -- the caller is expected to have asked
+   * first, which is the same contract `loadSlot()` documents and the same
+   * confirmation `SlotManager` already puts in front of a load.
+   */
+  async setTarget(target: Target): Promise<void> {
+    this.target = target;
+    this.error = null;
+    await this.#readTarget();
+  }
+
+  /**
+   * Fill the buffers from the target.
+   *
+   * Deliberately separate from `reload()` in one respect: it does not clear
+   * `error`. The auto-follow in `refreshStatus()` calls this from a background
+   * poll, and a poll must not wipe a banner nobody has read yet.
+   *
+   * An empty slot is discovered by *asking* rather than by trusting
+   * `slots[n].valid`, which is a cache. One refusal frame costs nothing, and
+   * the device staying the authority is the house rule.
+   */
+  async #readTarget(): Promise<void> {
+    const target = this.target;
     await this.#run(async (client) => {
-      const config = await client.readConfig();
+      let config: Uint8Array;
+      let empty = false;
+      if (target.kind === "live") {
+        config = await client.readConfig();
+      } else {
+        try {
+          config = await client.readConfig(target.slot);
+        } catch (error) {
+          if (!(error instanceof ProtoError && error.status === STATUS.ERR_SLOT_EMPTY)) {
+            throw error;
+          }
+          // Nothing saved there yet, so start from what the board is running.
+          config = await client.readConfig();
+          empty = true;
+        }
+      }
       this.deviceCopy = config;
       this.working = config.slice();
+      this.targetEmpty = empty;
       this.drift = false;
       this.driftSlot = null;
+      this.staleActive = false;
       this.fault = null;
     });
   }
@@ -221,15 +322,37 @@ export class Session {
    * rather than guessing at a console edit.
    */
   async refreshStatus(): Promise<void> {
+    let moved = false;
     await this.#run(async (client) => {
       const was = this.info?.activeSlot;
-      const info = await client.status();
-      this.info = info;
-      if (was !== undefined && info.activeSlot !== was) {
-        this.drift = true;
-        this.driftSlot = info.activeSlot;
-      }
+      this.info = await client.status();
+      moved = was !== undefined && this.info.activeSlot !== was;
     });
+    if (!moved || !this.info) return;
+
+    /* Each of these is its own queued request, never nested: `#serialize`
+     * chains on a promise this call is already part of, so a `#run` inside a
+     * `#run` would wait on itself forever. */
+    await this.refreshSlots();
+
+    if (this.target.kind === "slot") {
+      /* Not drift. The profile on screen is not the one running -- that is the
+       * point -- and its bytes did not move. The only thing the board
+       * switching can settle here is whether it has caught up to a write. */
+      if (this.info.activeSlot === this.target.slot) this.staleActive = false;
+      return;
+    }
+
+    if (this.dirty) {
+      /* There is something to lose, so say so rather than discarding it. */
+      this.drift = true;
+      this.driftSlot = this.info.activeSlot;
+      return;
+    }
+
+    /* Nothing to lose, so follow it. A banner whose only sensible answer is
+     * "re-read" is a worse version of re-reading. */
+    await this.#readTarget();
   }
 
   /*
@@ -264,12 +387,11 @@ export class Session {
      * surface a connection that has genuinely gone. */
     if (!this.#client || this.busy) return;
     const banner = this.error;
-    const slotWas = this.info?.activeSlot;
+    /* The whole "the slot moved" policy lives in refreshStatus(), including
+     * the slot-list refresh. Comparing activeSlot here as well is how you get
+     * half of it to fire. */
     await this.refreshStatus();
     this.error = banner;
-    if (slotWas !== undefined && this.info?.activeSlot !== slotWas) {
-      await this.refreshSlots();
-    }
   }
 
   async refreshSlots(): Promise<void> {
@@ -294,8 +416,21 @@ export class Session {
     const client = this.#client;
     const local = this.deviceCopy;
     if (!client || !local) return false;
-    const { crc } = await client.readBegin();
-    return crc !== crc32(local);
+    const target = this.target;
+    try {
+      const { crc } =
+        target.kind === "live" ? await client.readBegin() : await client.readBegin(target.slot);
+      /* The slot was empty when we read it and answers now, so someone filled
+       * it in behind us. Same kind of news, same banner. */
+      return this.targetEmpty || crc !== crc32(local);
+    } catch (error) {
+      /* And the mirror of that: the slot we were editing was erased. Only news
+       * if it held something when we started. */
+      if (error instanceof ProtoError && error.status === STATUS.ERR_SLOT_EMPTY) {
+        return !this.targetEmpty;
+      }
+      throw error;
+    }
   }
 
   /* --- Editing ------------------------------------------------------------ */
@@ -326,7 +461,8 @@ export class Session {
     this.fault = null;
   }
 
-  /** Throw away local edits and go back to what the board has. */
+  /** Throw away local edits and go back to what the target holds -- or, for a
+   *  slot that holds nothing yet, back to the seed it started from. */
   revert(): void {
     this.working = this.deviceCopy?.slice() ?? null;
     this.fault = null;
@@ -371,21 +507,37 @@ export class Session {
       }
 
       await client.writeConfig(working);
-      await client.apply();
+
+      const target = this.target;
+      if (target.kind === "live") {
+        await client.apply();
+      } else {
+        // Not save(): that persists what the board is *running* and re-homes
+        // the active slot onto what it wrote. The board carrying on untouched
+        // is the entire point.
+        await client.slotWrite(target.slot);
+      }
 
       this.deviceCopy = working.slice();
+      this.targetEmpty = false;
       this.drift = false;
       this.driftSlot = null;
       this.fault = null;
       this.error = null;
       // active_slot and active_mode can both have moved.
       this.info = await client.status();
+      // Flash holds these bytes now; RAM still holds the copy the board loaded
+      // earlier. Saying so is all this does -- see `staleActive`.
+      this.staleActive = target.kind === "slot" && this.info.activeSlot === target.slot;
       return true;
     } catch (error) {
       this.#reportWriteFailure(error);
       return false;
     } finally {
       this.busy = false;
+      // `valid` and `seq` moved for a slot write, and a failed one may still
+      // have moved them -- refresh either way, as the slot verbs do.
+      if (this.target.kind === "slot") await this.refreshSlots();
     }
   }
 
@@ -405,6 +557,13 @@ export class Session {
     } finally {
       this.busy = false;
       await this.refreshSlots();
+      /* This app just overwrote the bytes the editor is pointed at, with a
+       * config it is not showing. Same event as a console edit, so the same
+       * rule: re-read when there is nothing to lose, say so when there is. */
+      if (this.target.kind === "slot" && this.target.slot === slot) {
+        if (this.dirty) this.drift = true;
+        else await this.#readTarget();
+      }
     }
   }
 
@@ -416,47 +575,69 @@ export class Session {
    * refuses while an input is held.
    */
   async loadSlot(slot: number): Promise<boolean> {
-    return this.#slotVerb((client) => client.load(slot));
+    return this.#slotVerb((client) => client.load(slot), { live: true, slot });
   }
 
   /** Load a slot and make it the one that boots. Flash write. */
   async useSlot(slot: number): Promise<boolean> {
-    return this.#slotVerb((client) => client.use(slot));
+    return this.#slotVerb((client) => client.use(slot), { live: true, slot });
   }
 
   /** Erase a slot back to how a fresh device looks. Flash write. */
   async eraseSlot(slot: number): Promise<boolean> {
-    return this.#slotVerb((client) => client.erase(slot), false);
+    return this.#slotVerb((client) => client.erase(slot), { live: false, slot });
   }
 
   /** Label a slot. Cosmetic -- the name lives in the directory sector, not in
    *  the config. Flash write. */
   async renameSlot(slot: number, label: string): Promise<boolean> {
-    return this.#slotVerb((client) => client.name(slot, label), false);
+    return this.#slotVerb((client) => client.name(slot, label), { live: false });
   }
 
   /**
-   * @param rereads whether this verb can have changed the live config, and so
-   *   needs the working copy re-read afterwards. Erase and rename cannot.
+   * @param moves what the verb changed: the live config, one slot's bytes, or
+   *   only directory metadata.
+   *
+   *   This used to be "does the working copy need re-reading", which was the
+   *   same question only while the editor could point at nothing but the live
+   *   config. Now the working copy is re-read when the thing that moved is the
+   *   thing on screen and left alone when it is not -- under a slot target a
+   *   LOAD changes what the board is running and nothing about the profile
+   *   being edited, and an ERASE of that profile destroys it while the live
+   *   config is untouched.
    */
   async #slotVerb(
     verb: (client: DetentClient) => Promise<void>,
-    rereads = true,
+    moves: { live: boolean; slot?: number } = { live: true },
   ): Promise<boolean> {
     const client = this.#client;
     if (!client) return false;
+    const target = this.target;
     this.busy = true;
     this.error = null;
     try {
       await verb(client);
       this.info = await client.status();
-      if (rereads) {
+
+      if (target.kind === "live" && moves.live) {
         const config = await client.readConfig();
         this.deviceCopy = config;
         this.working = config.slice();
         this.drift = false;
         this.driftSlot = null;
         this.fault = null;
+      } else if (target.kind === "slot" && moves.slot === target.slot) {
+        if (moves.live) {
+          /* LOAD or USE of the profile on screen: its bytes did not move, so
+           * the editor keeps them. All that changed is that the board has now
+           * caught up to whatever was written. */
+          this.staleActive = false;
+        } else {
+          /* ERASE of the profile on screen. Keep the edits and mark it empty:
+           * the next write recreates the slot, and Discard still goes back to
+           * what it used to hold. */
+          this.targetEmpty = true;
+        }
       }
       return true;
     } catch (error) {
