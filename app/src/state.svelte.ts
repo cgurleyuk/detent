@@ -267,9 +267,8 @@ export class Session {
    * confirmation `SlotManager` already puts in front of a load.
    */
   async setTarget(target: Target): Promise<void> {
-    this.target = target;
     this.error = null;
-    await this.#readTarget();
+    await this.#readTarget(target);
   }
 
   /**
@@ -283,8 +282,7 @@ export class Session {
    * `slots[n].valid`, which is a cache. One refusal frame costs nothing, and
    * the device staying the authority is the house rule.
    */
-  async #readTarget(): Promise<void> {
-    const target = this.target;
+  async #readTarget(target: Target = this.target): Promise<void> {
     await this.#run(async (client) => {
       let config: Uint8Array;
       let empty = false;
@@ -302,6 +300,11 @@ export class Session {
           empty = true;
         }
       }
+      /* The target moves only once the bytes are in hand. A read can fail --
+       * an unplugged board, or firmware older than SLOT_READ_BEGIN, which
+       * answers ERR_CMD -- and a target that moved without its config would
+       * label the previous one's bytes as this one's. */
+      this.target = target;
       this.deviceCopy = config;
       this.working = config.slice();
       this.targetEmpty = empty;
@@ -718,6 +721,16 @@ export class Session {
 }
 
 function describe(error: unknown): string {
+  if (error instanceof ProtoError && error.status === STATUS.ERR_CMD) {
+    /* The board did not recognise the verb. Since appending a command costs no
+     * PROTO_VERSION bump, the handshake cannot catch this -- an older board
+     * agrees about versions and sizes and then refuses the verb itself. */
+    return (
+      "This board's firmware does not have that command. Reflash it from this " +
+      "checkout — the handshake cannot tell you, because appending a command " +
+      "does not change the protocol version."
+    );
+  }
   return error instanceof Error ? error.message : String(error);
 }
 

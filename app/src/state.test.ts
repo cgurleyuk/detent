@@ -563,6 +563,23 @@ describe("editing a slot", () => {
     expect(session.fault?.where).toMatchObject({ kind: "binding", table: "key", index: 0 });
   });
 
+  it("does not move the target when the read fails", async () => {
+    /* A board flashed before SLOT_READ_BEGIN existed answers ERR_CMD, and the
+     * handshake cannot catch that -- appending a command costs no
+     * PROTO_VERSION bump, so an older board agrees about versions and sizes.
+     * A target that moved without its config would label the live config's
+     * bytes as the slot's. */
+    const { session, device } = await connected();
+    const live = session.working!;
+    device.close(); // any failed read does this; an old firmware is one case
+
+    await session.setTarget({ kind: "slot", slot: 1 });
+
+    expect(session.target).toEqual({ kind: "live" });
+    expect(session.working).toEqual(live);
+    expect(session.error).not.toBeNull();
+  });
+
   it("forgets the target on disconnect", async () => {
     const { session } = await connected();
     await withSlot(session, 1);
