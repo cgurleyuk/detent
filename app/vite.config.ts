@@ -4,6 +4,11 @@ import { defineConfig } from "vite";
 export default defineConfig({
   plugins: [svelte()],
 
+  // Relative asset URLs, so the bundle works from whatever path it is served
+  // under. It is published at zeptoblog.com/detent/, and with Vite's default
+  // of "/" the page would fetch /assets/... -- the blog's own assets folder.
+  base: "./",
+
   server: {
     fs: {
       // src/proto/constants.ts imports ../../../protocol/constants.json, which

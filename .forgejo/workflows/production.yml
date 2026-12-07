@@ -1,0 +1,60 @@
+name: production
+
+# Publishes the configurator to https://zeptoblog.com/detent/.
+# Promote main -> production to release; main itself deploys nothing.
+
+on:
+  push:
+    branches: [production]
+  workflow_dispatch:
+
+concurrency:
+  group: production
+  cancel-in-progress: false        # never abort a deploy mid-sync
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ${{ vars.AWS_DEFAULT_REGION }}
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      # The same gate check.sh applies locally. Nothing is published unless the
+      # client still agrees with the mock device and every .svelte file types.
+      - run: npm test
+      - run: npm run typecheck
+
+      - run: npm run build
+
+      - name: Ensure AWS CLI
+        run: |
+          if ! command -v aws >/dev/null; then
+            SUDO=""; command -v sudo >/dev/null && SUDO=sudo
+            $SUDO apt-get update -qq
+            $SUDO apt-get install -y -qq unzip curl
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            $SUDO /tmp/aws/install
+          fi
+
+      # Only under detent/: the blog owns the rest of the bucket, and its own
+      # sync excludes detent/* so neither deploy deletes the other's files.
+      - name: Deploy to S3
+        run: aws s3 sync dist/ s3://zeptoblog.com/detent/ --delete
+
+      - name: Invalidate CloudFront
+        run: aws cloudfront create-invalidation --distribution-id E3PY3ESHSJI164 --paths "/detent/*"

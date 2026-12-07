@@ -91,6 +91,9 @@ refuses writes while a key is held or a macro is playing.
 
 ## Configurator app
 
+The latest release is live at **https://zeptoblog.com/detent/**. To run it
+locally:
+
 ```sh
 cd app && npm install && npm run dev    # http://localhost:5173
 ```
@@ -124,6 +127,6 @@ Replug after adding it. Under WSL2, attach the board with
 ## Next
 
 - A dedicated USB PID (pid.codes) instead of the generic Pico one
-- Hosting the app, with versioned builds so older firmware keeps working
+- Versioned builds of the hosted app, so older firmware keeps working
 - Firmware updates from the app
 - Live key highlighting in the app

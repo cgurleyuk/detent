@@ -317,6 +317,14 @@ buildable with no JavaScript toolchain.
   checks run in, because the offset it reports has to be the offset the device
   would report. The device stays the authority; an `ERR_INVALID` offset goes
   back through `cells.locate()` to highlight the cell.
+- **Releasing is promoting `main` → `production`.** That push runs
+  `.forgejo/workflows/production.yml`, which gates on `npm test` and
+  `typecheck`, builds, and syncs `app/dist/` to `s3://zeptoblog.com/detent/`.
+  The bucket belongs to the blog, whose own sync excludes `detent/*`, so
+  neither deploy deletes the other's files. `base: "./"` in `vite.config.ts` is
+  what lets the bundle live under a subpath at all. There is one live version:
+  a config-version bump makes the page refuse every board still on older
+  firmware, until versioned paths exist.
 - Svelte's version is pinned exactly, and `typescript` is held at 6 because
   `svelte-check` has no TypeScript 7 peer range yet — without `svelte-check`
   nothing type-checks the `.svelte` files.
