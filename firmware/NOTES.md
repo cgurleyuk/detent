@@ -1,10 +1,9 @@
-# learnings
+# notes
 
 Facts that cost time to establish. Verified against pico-sdk 2.3.0 (`98a542c1`)
 by reading its CMake and headers, unless marked otherwise.
 
-Firmware paths here are relative to `firmware/`, where the tree moved to make
-room for the desktop app.
+Paths are relative to `firmware/`.
 
 ## Build system
 
@@ -341,9 +340,3 @@ serialization rules rather than convenience ones.
 - EC11 encoders rest at either 00 or 11 depending on the variant, so
   `encoder_init()` latches whatever state exists at boot and calls it zero. The
   phase then cannot drift, and no rest-state table is needed.
-
-## Still unverified (check on hardware)
-
-- Whether the W25Q32JVSS**IQ** ships with the QE bit already set. boot2 sets it if
-  not, so it should work either way, but confirm XIP speed on first bring-up.
-- The 20 us matrix settle time (see above).

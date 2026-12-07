@@ -17,16 +17,13 @@ the reference implementation and permanent test harness. Both read
 `protocol/constants.json`, which is generated from the headers.
 
 The tree: `firmware/` (the RP2040 code and its build), `protocol/` (generated
-wire constants), `app/` (the configurator), `scripts/` and `ai/` at the root
-because they serve both.
+wire constants), `app/` (the configurator), and `scripts/` at the root
+because it serves both.
 
 ## Project knowledge (read these)
 
-- `ai/plan.md` — what this milestone is and why each build decision was made
-- `ai/roadmap.md` — the staged plan from here to a configurable board + desktop app
-- `ai/tasks.md` — what is done and what is next
-- `ai/learnings.md` — SDK and hardware facts that cost time to establish; read
-  before touching the build system
+- `firmware/NOTES.md` — SDK and hardware facts that cost time to establish;
+  read before touching the build system
 - `protocol/README.md` — why the wire constants are generated
 - `app/README.md` — how to run the app, and Svelte 5 in five minutes
 
@@ -79,7 +76,8 @@ to stay a re-typable picture of the running config.
 Host protocol: `./scripts/detent_proto.py hello|dump|bind|save|selftest` (needs
 `pip install hidapi`, and a udev rule on Linux — both in the script's docstring).
 `selftest` is the test for the wire contract and should stay passing; its
-`--destructive` half does the round trip and rewrites slot 0.
+`--destructive` half does the round trip on an empty slot, or on `--slot n`,
+which it backs up and restores.
 
 `bind` numbers are decimal or explicit `0x` — never octal, never bare hex. `d`
 prints specs in exactly the form `bind` parses, and that round-trip is a

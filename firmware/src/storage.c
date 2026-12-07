@@ -12,7 +12,7 @@ static_assert(STORAGE_SECTOR_SIZE == FLASH_SECTOR_SIZE, "sector size must match 
 
 /* Top of flash, growing down from the end; the image grows up from 0. Both
  * numbers come from the board header (boards/detent.h sets PICO_FLASH_SIZE_BYTES
- * twice, once for CMake and once for C -- see ai/learnings.md). */
+ * twice, once for CMake and once for C -- see NOTES.md). */
 #define STORAGE_BASE_OFFSET ((uint32_t)PICO_FLASH_SIZE_BYTES - STORAGE_REGION_SIZE)
 
 #define SLOT_OFFSET(n) (STORAGE_BASE_OFFSET + (1u + (uint32_t)(n)) * STORAGE_SECTOR_SIZE)

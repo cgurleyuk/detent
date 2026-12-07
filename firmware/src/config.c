@@ -20,10 +20,9 @@
 /*
  * Mode 0 (HID): keys r0c0..r3c2 stay on hex digits '0'..'e'.
  *
- * That is not nostalgia for the bring-up firmware: the hardware checklist in
- * ai/tasks.md is still open, and "key rXcY types digit (row*4+col)" is the test
- * that finds a swapped row or a ghosting diode. Retire it once the matrix is
- * trusted.
+ * That is not nostalgia for the bring-up firmware: "key rXcY types digit
+ * (row*4+col)" is the quickest test that finds a swapped row or a ghosting
+ * diode on a freshly built board.
  *
  * r3c3 is the odd one out and cycles the mode, in *both* layers. It has to be a
  * key: enc1's shaft switch used to be the toggle, and on a board with no shaft
