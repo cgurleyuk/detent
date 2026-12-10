@@ -102,7 +102,7 @@ It runs in Chromium browsers only (Chrome, Edge, Brave), because Firefox and
 Safari don't support WebHID. You can edit the running config or any stored
 slot, save a backup file, and export the config as `bind` commands. *Write to
 board* applies the edits, and *Save* stores them in a slot. With no board
-connected, *Try a simulated board* runs the whole app against a mock device.
+connected, *Try a simulated one* runs the whole app against a mock device.
 See `app/README.md`.
 
 ## Python client

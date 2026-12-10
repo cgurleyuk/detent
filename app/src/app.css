@@ -1,31 +1,100 @@
 /*
  * Global styling. Everything component-specific lives in that component's
  * <style> block, which Svelte scopes automatically -- so this file holds only
- * what is genuinely shared: the palette, the reset, and the few element
- * defaults.
+ * what is genuinely shared: the palette, the type, the reset, and the few
+ * element defaults.
+ *
+ * The idea, so the next change can keep to it: a dark instrument with two
+ * signal colours, and each one means one thing. Cyan is the board -- what it
+ * is running, and the buttons that send something to it. Magenta is what you
+ * are editing -- a picked key, a picked macro slot, unsaved edits. Everything
+ * else stays in the violet-grey ground, so the two colours keep their
+ * meaning. Errors are orange-red, deliberately far from the magenta.
  */
 
+/*
+ * B612: drawn for Airbus cockpit displays, which is to say for reading small
+ * labels on an instrument at a glance -- exactly this job. One family, two
+ * cuts; the mono is for text that is literally machine text (a `bind` spec,
+ * the board ID, a reference designator), never as decoration.
+ *
+ * Vendored rather than fetched: the app has to work on localhost with no
+ * network, and a page that talks to hardware has no business calling a font
+ * CDN. OFL, licence alongside.
+ */
+@font-face {
+  font-family: "B612";
+  src: url("./assets/fonts/b612-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "B612";
+  src: url("./assets/fonts/b612-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "B612 Mono";
+  src: url("./assets/fonts/b612-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "B612 Mono";
+  src: url("./assets/fonts/b612-mono-latin-700-normal.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
 :root {
-  color-scheme: light dark;
+  /* Dark only. Native selects and checkboxes follow this. */
+  color-scheme: dark;
 
-  --bg: #14161a;
-  --panel: #1c1f26;
-  --panel-raised: #232733;
-  --line: #2e3440;
-  --text: #e6e9ef;
-  --muted: #98a0b3;
-  --accent: #6aa6ff;
-  --accent-dim: #2a4d80;
-  /* A second accent, only so the board can tell a layer switch apart from the
-     four action families around it without reusing the error red. */
-  --accent-alt: #c08cff;
-  --ok: #56c271;
-  --warn: #e0a94a;
-  --error: #e0605e;
+  /* The ground: violet-tinted, never neutral black. */
+  --bg: #0e0c1e;
+  --panel: #16142e;
+  --panel-raised: #1f1c40;
+  --field: #0a0917;
+  --well: #090816;
+  --line: #2e2a55;
+  --line-strong: #4b4685;
+  --text: #e9e7ff;
+  --muted: #9c97c8;
 
-  --radius: 6px;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
-  --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  /* The two signals, and the dark ink that sits on them when filled. */
+  --signal: #2ee6ff;
+  --signal-ink: #031419;
+  --signal-lift: #8af3ff;
+  --pick: #ff2e97;
+  --pick-ink: #1c0410;
+
+  /* A keycap: a raised block of the ground. */
+  --cap: #231f4a;
+  --cap-edge: #3a3471;
+
+  /* What kind of thing a binding does, on the keycap's legend. */
+  --hid: #7cb4ff;
+  --macro: #ffb547;
+  --midi: #4ff0a0;
+  --layer: #c58bff;
+
+  --ok: #4ff0a0;
+  --warn: #ffc53d;
+  --error: #ff5a36;
+
+  /* Kept under their old names so older rules still read. */
+  --accent: var(--signal);
+  --accent-dim: color-mix(in srgb, var(--signal) 14%, transparent);
+  --accent-alt: var(--layer);
+
+  /* Radius says what level a thing is at: chrome is nearly square, a keycap
+     is a keycap. */
+  --radius: 3px;
+  --radius-cap: 6px;
+
+  --sans: "B612", ui-sans-serif, system-ui, sans-serif;
+  --mono: "B612 Mono", ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
 * {
@@ -36,7 +105,7 @@ html,
 body {
   margin: 0;
   padding: 0;
-  height: 100%;
+  min-height: 100%;
 }
 
 body {
@@ -45,6 +114,7 @@ body {
   font-family: var(--sans);
   font-size: 14px;
   line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
@@ -58,7 +128,7 @@ button {
 }
 
 button:hover:not(:disabled) {
-  border-color: var(--accent-dim);
+  border-color: var(--line-strong);
 }
 
 button:disabled {
@@ -66,12 +136,35 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* The one filled button on a surface: the one that sends something. */
 button.primary {
-  background: var(--accent-dim);
-  border-color: var(--accent);
+  background: var(--signal);
+  border-color: var(--signal);
+  color: var(--signal-ink);
+  font-weight: 700;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--signal-lift);
+  border-color: var(--signal-lift);
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
 }
 
 code,
 .mono {
   font-family: var(--mono);
+  font-size: 0.93em;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }

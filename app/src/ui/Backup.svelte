@@ -141,35 +141,37 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 20px;
   }
 
   h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+    margin: 0 0 6px;
+    font-size: 21px;
   }
 
   header p {
-    margin: 0 0 16px;
-    font-size: 12px;
-    max-width: 72ch;
+    margin: 0 0 20px;
+    font-size: 13px;
+    max-width: 68ch;
   }
 
   .row {
     display: flex;
-    gap: 32px;
+    flex-wrap: wrap;
+    gap: 16px 36px;
     align-items: flex-start;
   }
 
   .action {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    max-width: 34ch;
+    align-items: flex-start;
+    gap: 8px;
+    max-width: 36ch;
   }
 
   .action .muted {
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .filebutton {
@@ -183,42 +185,56 @@
   }
 
   .filebutton:hover {
-    border-color: var(--accent-dim);
+    border-color: var(--line-strong);
+  }
+
+  /* The input is hidden, so its label has to carry the focus ring. */
+  .filebutton:focus-within {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
   }
 
   .filebutton input {
-    display: none;
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
   }
 
   hr {
     border: 0;
     border-top: 1px solid var(--line);
-    margin: 20px 0;
+    margin: 22px 0;
   }
 
+  /* Console output, set as a terminal: this text is exactly what goes down
+     the wire to the board. */
   pre {
-    margin: 12px 0 0;
-    padding: 12px;
-    background: var(--bg);
+    margin: 14px 0 0;
+    padding: 14px 16px;
+    background: var(--well);
     border: 1px solid var(--line);
+    color: var(--text);
     border-radius: var(--radius);
-    max-height: 340px;
+    max-height: 360px;
     overflow: auto;
-    font-size: 12px;
-    line-height: 1.45;
+    font-size: 13px;
+    line-height: 1.55;
   }
 
   .banner {
-    margin: 12px 0 0;
-    padding: 8px 10px;
+    margin: 14px 0 0;
+    padding: 9px 12px;
     border-radius: var(--radius);
-    font-size: 12px;
+    font-size: 13px;
   }
   .banner.error {
-    background: color-mix(in srgb, var(--error) 16%, var(--panel));
+    border-left: 3px solid var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--panel));
   }
   .banner.ok {
-    background: color-mix(in srgb, var(--ok) 16%, var(--panel));
+    border-left: 3px solid var(--ok);
+    background: color-mix(in srgb, var(--ok) 10%, var(--panel));
   }
 
   .muted {

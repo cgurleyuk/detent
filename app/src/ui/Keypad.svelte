@@ -114,28 +114,57 @@
   function tip(table: Table, index: number): string {
     return `${inputName(table, index)} — ${formatAction(cellAt(table, index))}`;
   }
+
+  /*
+   * The caps settle onto the board once per connection, staggered, and then
+   * never again in sequence: this component is unmounted by every tab switch,
+   * and replaying the moment the board arrived on each glance back at
+   * Bindings would turn a signal into noise. After that, a cap still drops
+   * into place on its own when a footprint gets a binding -- that one answers
+   * an edit, so it stays.
+   */
+  let seating = $state(!seated);
+  seated = true;
+  $effect(() => {
+    if (!seating) return;
+    const timer = setTimeout(() => (seating = false), 900);
+    return () => clearTimeout(timer);
+  });
+</script>
+
+<script module lang="ts">
+  /** Whether this connection's board has been drawn yet. Module scope, so it
+   *  outlives the component; App clears it when the board goes away. */
+  let seated = false;
+
+  export function forgetSeating(): void {
+    seated = false;
+  }
 </script>
 
 <section class="pane">
   <header>
-    <h2>The board</h2>
+    <!-- The board's own name, as it reports it. A firmware too old to send
+         one gets the generic word instead. -->
+    <h2>{session.info?.boardName || "The board"}</h2>
     <p class="hint">
-      Showing <strong>mode {mode}</strong>
       {#if session.info != null && session.info.activeMode !== mode}
-        · the board is running mode {session.info.activeMode}
+        Showing layer {mode}. The board is running layer {session.info.activeMode}.
       {:else if session.info != null}
-        · the layer it is running
+        Showing layer {mode}, the one the board is running.
+      {:else}
+        Showing layer {mode}.
       {/if}
     </p>
   </header>
 
   {#if config}
-    <div class="device" style="--cols: {MATRIX_COLS}">
+    <div class="device" class:seating style="--cols: {MATRIX_COLS}">
       <!-- Above the two right-hand columns, which is where they sit on the PCB. -->
       <div class="encoders">
         {#each encoders as e (e)}
           <div class="encoder">
-            <span class="cap">enc {e}</span>
+            <span class="cap mono">e{e}</span>
             <div class="knob">
               {#each encoderTables as { table, glyph, label } (table)}
                 {@const cell = cellAt(table, e)}
@@ -161,10 +190,14 @@
         {#each keys as i (i)}
           {@const cell = cellAt("key", i)}
           {@const s = summary(cell)}
+          <!-- A bound key wears a cap; an unbound one is a bare footprint.
+               "Nothing here" should look like nothing is there. -->
           <button
             class="tile key {s.family}"
+            class:capped={s.family !== "none"}
             class:selected={selected?.table === "key" && selected.index === i}
             class:faulted={isFaulted("key", i)}
+            style="--i: {i}"
             disabled={!onpick}
             title={tip("key", i)}
             onclick={() => onpick?.("key", i)}
@@ -180,33 +213,50 @@
 </section>
 
 <style>
+  /*
+   * The board's frame: a dark display with cyan corner brackets, the way an
+   * instrument marks the edge of what it is showing. The brackets are
+   * background gradients rather than elements: nothing should be able to
+   * focus or click them.
+   */
   .pane {
-    background: var(--panel);
+    --b: 14px;
+    --t: 2px;
+    --c: var(--signal);
+    background:
+      linear-gradient(var(--c) 0 0) left top / var(--b) var(--t) no-repeat,
+      linear-gradient(var(--c) 0 0) left top / var(--t) var(--b) no-repeat,
+      linear-gradient(var(--c) 0 0) right top / var(--b) var(--t) no-repeat,
+      linear-gradient(var(--c) 0 0) right top / var(--t) var(--b) no-repeat,
+      linear-gradient(var(--c) 0 0) left bottom / var(--b) var(--t) no-repeat,
+      linear-gradient(var(--c) 0 0) left bottom / var(--t) var(--b) no-repeat,
+      linear-gradient(var(--c) 0 0) right bottom / var(--b) var(--t) no-repeat,
+      linear-gradient(var(--c) 0 0) right bottom / var(--t) var(--b) no-repeat,
+      var(--panel);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    padding: 16px;
+    padding: 20px 22px 24px;
+  }
+
+  header {
+    padding-left: 2px;
   }
 
   h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+    margin: 0 0 2px;
+    font-size: 16px;
+    font-weight: 700;
   }
 
   .hint {
-    margin: 0 0 16px;
+    margin: 0 0 18px;
     font-size: 12px;
     color: var(--muted);
-  }
-
-  .hint strong {
-    color: var(--text);
-    font-weight: 600;
   }
 
   .device {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
   }
 
   /*
@@ -220,7 +270,7 @@
   .matrix {
     display: grid;
     grid-template-columns: repeat(var(--cols), 1fr);
-    gap: 8px;
+    gap: 10px;
   }
 
   .encoders > .encoder:first-child {
@@ -233,26 +283,27 @@
     gap: 4px;
   }
 
+  /* The encoder's console name, so it is set in mono like the key names. */
   .cap {
     font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
     color: var(--muted);
+    padding-left: 2px;
   }
 
   /*
    * The three things one encoder can do, stacked. Side by side they were a
    * third of a key's width each, which is not enough for a name -- and a name
-   * is the whole point of the tile.
+   * is the whole point of the tile. The well is a darker cut, where the
+   * knob's body would sit.
    */
   .knob {
     display: flex;
     flex-direction: column;
     gap: 2px;
     padding: 3px;
+    border-radius: 9px;
+    background: var(--well);
     border: 1px solid var(--line);
-    border-radius: var(--radius);
-    background: var(--bg);
   }
 
   /* Every input on the board is one of these, so they read as one family. */
@@ -261,10 +312,9 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
     padding: 6px 4px;
-    background: var(--panel-raised);
-    border: 1px solid var(--line);
+    color: inherit;
     text-align: center;
     overflow: hidden;
   }
@@ -274,10 +324,48 @@
     cursor: default;
   }
 
+  /* A bare footprint: an outline where a switch nobody bound would be. */
   .tile.key {
     aspect-ratio: 1;
-    border-radius: 8px;
     position: relative;
+    border-radius: var(--radius-cap);
+    background: transparent;
+    border: 1.5px dashed var(--line-strong);
+  }
+
+  .tile.key:hover:not(:disabled) {
+    border-color: var(--muted);
+  }
+
+  /* A cap: a raised block, lit faintly along the top edge and shadowed along
+     the bottom, so it reads as standing on the board rather than drawn on it. */
+  .tile.key.capped {
+    background: linear-gradient(180deg, #2a2556, var(--cap));
+    border: 1px solid var(--cap-edge);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.07),
+      inset 0 -3px 0 rgb(0 0 0 / 0.32),
+      0 2px 0 rgb(0 0 0 / 0.45);
+  }
+
+  .tile.key.capped:hover:not(:disabled) {
+    border-color: var(--line-strong);
+  }
+
+  .capped {
+    animation: seat 280ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+  }
+
+  .seating .capped {
+    animation-delay: calc(var(--i) * 26ms + 80ms);
+  }
+
+  @keyframes seat {
+    from {
+      opacity: 0;
+      transform: translateY(-8px) scale(1.04);
+      box-shadow: 0 12px 16px -6px rgb(0 0 0 / 0.6);
+    }
   }
 
   .tile.detent {
@@ -285,24 +373,24 @@
     align-items: center;
     justify-content: flex-start;
     text-align: left;
-    border-radius: 4px;
-    border-color: transparent;
+    border-radius: 6px;
+    border: 1px solid transparent;
     background: none;
-    padding: 3px 4px;
-    gap: 4px;
+    padding: 3px 6px;
+    gap: 6px;
   }
 
   .tile.detent:hover:not(:disabled) {
     background: var(--panel-raised);
+    border-color: var(--line);
   }
 
   .ref {
     position: absolute;
-    top: 5px;
+    top: 4px;
     left: 6px;
     font-size: 9px;
     color: var(--muted);
-    letter-spacing: 0.02em;
   }
 
   .glyph {
@@ -310,21 +398,21 @@
     line-height: 1;
     flex: none;
     width: 1em;
-    color: var(--muted);
+    color: var(--signal);
   }
 
+  /* The legend is what a cap is read for, so it is the big line; the kind
+     above it is the small coloured note of what family it belongs to. */
   .kind {
     font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--muted);
   }
 
   /* Names are longer than the hex they replaced, so a tile gets two lines
      before it gives up and clips. The exact spec is in the tooltip. */
   .detail {
-    font-size: 12px;
-    line-height: 1.2;
+    font-size: 14px;
+    font-weight: 700;
+    line-height: 1.15;
     max-width: 100%;
     overflow: hidden;
     overflow-wrap: anywhere;
@@ -334,40 +422,81 @@
     line-clamp: 2;
   }
 
+  /* Break inside a word only when the word cannot fit a line of its own:
+     "volume down" is two lines, not "volu / me down". */
   .tile.detent .detail {
-    font-size: 10px;
+    font-size: 11px;
+    font-weight: 400;
     line-height: 1.15;
-    color: var(--text);
+    overflow-wrap: break-word;
+  }
+
+  .tile.none .detail {
+    font-weight: 400;
+    color: var(--muted);
   }
 
   /* What kind of thing a tile does, at a glance. */
   .tile.hid .kind {
-    color: var(--accent);
+    color: var(--hid);
   }
   .tile.macro .kind {
-    color: var(--warn);
+    color: var(--macro);
   }
   .tile.midi .kind {
-    color: var(--ok);
+    color: var(--midi);
   }
   .tile.layer .kind {
-    color: var(--accent-alt);
-  }
-  .tile.none .detail {
-    color: var(--muted);
+    color: var(--layer);
   }
 
-  .tile.selected {
-    border-color: var(--accent);
-    background: var(--accent-dim);
+  /* Picked: magenta, and the only thing on the board that glows. */
+  .tile.key.selected {
+    border: 1.5px solid var(--pick);
+    box-shadow: 0 0 0 1px var(--pick), 0 0 20px -2px color-mix(in srgb, var(--pick) 70%, transparent);
+  }
+
+  .tile.key.capped.selected {
+    box-shadow:
+      inset 0 -3px 0 rgb(0 0 0 / 0.32),
+      0 0 0 1px var(--pick),
+      0 0 20px -2px color-mix(in srgb, var(--pick) 70%, transparent);
   }
 
   .tile.detent.selected {
-    background: var(--accent-dim);
+    background: var(--pick);
+    color: var(--pick-ink);
   }
 
-  .tile.faulted {
-    border-color: var(--error);
-    background: color-mix(in srgb, var(--error) 22%, var(--panel-raised));
+  .tile.detent.selected .glyph,
+  .tile.detent.selected.none .detail {
+    color: var(--pick-ink);
+  }
+
+  .tile.faulted,
+  .tile.key.faulted {
+    border: 1.5px solid var(--error);
+    background: color-mix(in srgb, var(--error) 22%, var(--cap));
+  }
+
+  /* A phone: the board keeps its geometry, it just gives up some margin. */
+  @media (max-width: 480px) {
+    .pane {
+      padding: 18px 12px 20px;
+    }
+
+    .encoders,
+    .matrix {
+      gap: 7px;
+    }
+
+    .tile.detent {
+      padding: 3px 4px;
+      gap: 3px;
+    }
+
+    .tile.detent .detail {
+      font-size: 10px;
+    }
   }
 </style>

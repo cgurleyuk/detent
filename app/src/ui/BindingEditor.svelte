@@ -111,7 +111,7 @@
 <aside>
   <header>
     <h2>{inputName(table, index)}</h2>
-    <span class="muted">mode {mode}</span>
+    <span class="muted">layer {mode}</span>
   </header>
 
   <label class="field">
@@ -238,7 +238,7 @@
       >
         <option value="cycle">the next layer</option>
         {#each Array.from({ length: MODE_COUNT }, (_, m) => m) as m (m)}
-          <option value={String(m)}>mode {m}</option>
+          <option value={String(m)}>layer {m}</option>
         {/each}
       </select>
     </label>
@@ -302,42 +302,43 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 18px 20px 20px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 280px;
   }
 
   header {
     display: flex;
     align-items: baseline;
-    gap: 8px;
+    gap: 10px;
     border-bottom: 1px solid var(--line);
-    padding-bottom: 10px;
+    padding-bottom: 12px;
   }
 
+  /* The input's console name, set large: it is what you would type at `bind`. */
   h2 {
     margin: 0;
-    font-size: 16px;
+    font-size: 21px;
     font-family: var(--mono);
+    font-weight: 700;
   }
 
   .muted {
     color: var(--muted);
-    font-size: 12px;
+    font-size: 13px;
   }
 
   .field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
   }
 
   .field > span {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 12px;
+    font-weight: 700;
     color: var(--muted);
   }
 
@@ -345,54 +346,74 @@
   select {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
+    background: var(--field);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 6px 8px;
+    padding: 7px 9px;
+  }
+
+  input:hover,
+  select:hover {
+    border-color: var(--line-strong);
   }
 
   input[type="checkbox"] {
     width: auto;
     padding: 0;
+    accent-color: var(--signal);
   }
 
   small {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 12px;
+    line-height: 1.45;
   }
 
   .mods {
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 8px 10px;
+    padding: 8px 12px 10px;
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 8px 14px;
   }
 
   .mods legend {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 12px;
+    font-weight: 700;
     color: var(--muted);
+    padding: 0 4px;
   }
 
   .mods label {
     display: flex;
     align-items: center;
-    gap: 4px;
-    font-size: 12px;
+    gap: 5px;
+    font-size: 13px;
   }
 
   .mods small {
     flex-basis: 100%;
   }
 
+  /* The spec is the console's own line, so it sits on a strip of its own. */
+  .spec {
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  /* `font: inherit` above outranks the global .mono, so restate it. */
+  .spec input {
+    font-family: var(--mono);
+    font-size: 15px;
+  }
+
   .problem {
     margin: 0;
-    padding: 8px 10px;
+    padding: 9px 12px;
     border-radius: var(--radius);
-    background: color-mix(in srgb, var(--error) 16%, var(--panel));
-    font-size: 12px;
+    border-left: 3px solid var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--panel));
+    font-size: 13px;
   }
 </style>

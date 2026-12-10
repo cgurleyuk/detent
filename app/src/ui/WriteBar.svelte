@@ -218,43 +218,51 @@
   .bar {
     display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 10px 16px;
+    flex-wrap: wrap;
+    gap: 10px 18px;
+    padding: 10px 14px 10px 16px;
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
   }
 
+  /* Unsaved edits: a magenta edge, the colour of the thing being edited. */
   .bar.dirty {
-    border-color: var(--accent-dim);
+    box-shadow: inset 3px 0 0 var(--pick);
+    border-color: var(--line-strong);
   }
 
   /* Off-live the surface itself changes, not just the words: this bar is the
      only thing on a Bindings page that says the edits are not going to the
      config the board is running. */
   .bar.slot-target {
-    border-color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+    border-color: var(--signal);
+    background: color-mix(in srgb, var(--signal) 7%, var(--panel));
   }
 
   .target {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: 8px;
+    font-size: 13px;
     color: var(--muted);
+  }
+
+  .what {
+    min-width: 0;
   }
 
   .actions {
     margin-left: auto;
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 
   .sep {
     width: 1px;
-    height: 22px;
+    height: 24px;
     background: var(--line);
     margin: 0 4px;
   }
@@ -262,18 +270,18 @@
   .slot {
     display: flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: 8px;
+    font-size: 13px;
     color: var(--muted);
   }
 
   select {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
+    background: var(--field);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 5px 8px;
+    padding: 6px 8px;
   }
 
   .muted {
@@ -282,9 +290,10 @@
 
   .banner {
     margin: 10px 0 0;
-    padding: 10px 12px;
+    padding: 10px 14px;
     border-radius: var(--radius);
-    background: color-mix(in srgb, var(--warn) 16%, var(--panel));
+    border-left: 3px solid var(--warn);
+    background: color-mix(in srgb, var(--warn) 11%, var(--panel));
     display: flex;
     align-items: center;
     gap: 10px;
@@ -292,6 +301,7 @@
   }
 
   .banner.error {
-    background: color-mix(in srgb, var(--error) 16%, var(--panel));
+    border-left-color: var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--panel));
   }
 </style>

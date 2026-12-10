@@ -157,47 +157,47 @@
   select {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
+    background: var(--field);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 6px 8px;
+    padding: 7px 9px;
     flex: 1;
     min-width: 0;
   }
 
-  /* A macro step's row sits on --bg, so its controls have to lift off it --
-     the opposite way round from the binding editor's panel. */
   .compact select {
     font-size: 13px;
     padding: 4px 6px;
     max-width: 15ch;
-    background: var(--panel);
   }
 
   .capture {
-    padding: 5px 10px;
-    font-size: 12px;
+    padding: 6px 10px;
+    font-size: 13px;
     white-space: nowrap;
   }
 
+  /* Listening is a picked state, so it is magenta like a picked key. */
   .capture.armed {
-    background: var(--accent-dim);
-    border-color: var(--accent);
+    background: var(--pick);
+    border-color: var(--pick);
+    color: var(--pick-ink);
   }
 
   .raw {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
+    background: var(--field);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 6px 8px;
+    font-family: var(--mono);
+    padding: 7px 9px;
     width: 8ch;
     flex: none;
   }
 
   .note {
     color: var(--muted);
-    font-size: 11px;
+    font-size: 12px;
   }
 </style>

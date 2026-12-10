@@ -15,7 +15,7 @@ npm run typecheck  # includes the .svelte files, via svelte-check
 npm run build      # static bundle in dist/
 ```
 
-**No board?** Click *Try a simulated board*. It's the same mock device the
+**No board?** Click *Try a simulated one*. It's the same mock device the
 tests use, so everything works except actually typing.
 
 - **Serve the build, don't open it from disk.** WebHID only works over

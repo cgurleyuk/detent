@@ -245,63 +245,75 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 20px;
   }
 
   h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+    margin: 0 0 6px;
+    font-size: 21px;
   }
 
   header p {
-    margin: 0 0 14px;
-    font-size: 12px;
+    margin: 0 0 18px;
+    font-size: 13px;
+    max-width: 64ch;
   }
 
   .layout {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
   }
 
   .slots {
     display: grid;
     /* A fixed sixteen rather than auto-fit: on a full-width page auto-fit
        stretches each chip to something the size of a button it is not. */
-    grid-template-columns: repeat(16, minmax(44px, 1fr));
+    grid-template-columns: repeat(16, minmax(40px, 1fr));
     max-width: 760px;
     gap: 4px;
   }
 
+  /* An empty slot is a footprint, a used one is a cap -- the same picture
+     the board uses for a bound key. */
   .slots button {
     display: flex;
     align-items: baseline;
     justify-content: center;
     gap: 4px;
-    padding: 4px 6px;
-    font-size: 12px;
+    padding: 5px 6px;
+    font-size: 13px;
     background: none;
-    border-color: var(--line);
+    border: 1px dashed var(--line-strong);
     color: var(--muted);
   }
 
   .slots button.used {
+    border-style: solid;
+    border-color: var(--line);
+    background: var(--panel-raised);
     color: var(--text);
+    box-shadow: inset 0 -2px 0 rgb(0 0 0 / 0.3);
   }
 
-  .slots button:hover {
-    background: var(--panel-raised);
+  .slots button:hover:not(.active) {
+    border-color: var(--line-strong);
   }
 
   .slots button.active {
-    background: var(--accent-dim);
-    border-color: var(--accent);
-    color: var(--text);
+    background: var(--pick);
+    border: 1px solid var(--pick);
+    color: var(--pick-ink);
+    font-weight: 700;
   }
 
   .len {
-    font-size: 10px;
-    color: var(--warn);
+    font-size: 11px;
+    color: var(--macro);
+  }
+
+  .active .len {
+    color: var(--pick-ink);
   }
 
   .steps {
@@ -310,7 +322,7 @@
 
   ol {
     list-style: none;
-    margin: 0 0 12px;
+    margin: 0 0 14px;
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -321,9 +333,9 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 8px;
-    padding: 8px;
-    background: var(--bg);
+    gap: 8px 10px;
+    padding: 8px 10px;
+    background: var(--panel-raised);
     border: 1px solid var(--line);
     border-radius: var(--radius);
   }
@@ -331,19 +343,22 @@
   li.invalid,
   li.faulted {
     border-color: var(--error);
+    box-shadow: inset 3px 0 0 var(--error);
   }
 
+  /* Real sequence numbers: a macro is played in this order. */
   .ordinal {
     color: var(--muted);
     font-size: 12px;
     min-width: 2ch;
+    text-align: right;
   }
 
   label {
     display: flex;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
+    gap: 6px;
+    font-size: 13px;
     color: var(--muted);
   }
 
@@ -352,7 +367,7 @@
     font: inherit;
     font-size: 13px;
     color: var(--text);
-    background: var(--panel);
+    background: var(--field);
     border: 1px solid var(--line);
     border-radius: var(--radius);
     padding: 4px 6px;
@@ -364,17 +379,20 @@
 
   input[type="checkbox"] {
     padding: 0;
+    accent-color: var(--signal);
   }
 
   .mods {
     display: flex;
-    gap: 6px;
+    gap: 8px;
   }
 
+  /* C S A G: single-letter abbreviations, capitalised so they read as
+     initials. The full name is in the tooltip. */
   .mod {
     gap: 2px;
+    font-size: 12px;
     text-transform: uppercase;
-    font-size: 11px;
   }
 
   .row-actions {
@@ -384,16 +402,23 @@
   }
 
   .row-actions button {
-    padding: 2px 7px;
-    font-size: 12px;
+    padding: 2px 8px;
+    font-size: 13px;
     line-height: 1.3;
+    background: none;
+    border-color: transparent;
+  }
+
+  .row-actions button:hover:not(:disabled) {
+    background: var(--panel);
+    border-color: var(--line);
   }
 
   .add {
     display: flex;
     align-items: center;
-    gap: 10px;
-    font-size: 12px;
+    gap: 12px;
+    font-size: 13px;
   }
 
   .clear {
@@ -401,8 +426,8 @@
   }
 
   .empty {
-    padding: 20px 0;
-    font-size: 13px;
+    padding: 22px 0;
+    font-size: 14px;
   }
 
   .muted {

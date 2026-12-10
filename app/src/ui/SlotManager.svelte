@@ -250,18 +250,18 @@
     background: var(--panel);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 16px;
+    padding: 20px;
   }
 
   h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+    margin: 0 0 6px;
+    font-size: 21px;
   }
 
   header p {
-    margin: 0 0 12px;
-    font-size: 12px;
-    max-width: 60ch;
+    margin: 0 0 16px;
+    font-size: 13px;
+    max-width: 64ch;
   }
 
   table {
@@ -271,35 +271,52 @@
 
   th {
     text-align: left;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
+    font-size: 12px;
     color: var(--muted);
-    font-weight: 600;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--line);
+    font-weight: 700;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line-strong);
   }
 
   td {
-    padding: 8px;
+    padding: 10px 8px;
     border-bottom: 1px solid var(--line);
     vertical-align: middle;
   }
 
-  tr.active {
-    background: color-mix(in srgb, var(--accent) 7%, transparent);
+  td.mono {
+    font-size: 15px;
+    font-weight: 700;
   }
 
+  /* The slot the board is running wears the board's colour, faintly. */
+  tr.active {
+    background: color-mix(in srgb, var(--signal) 7%, transparent);
+    box-shadow: inset 2px 0 0 var(--signal);
+  }
+
+  /* Right-aligned inline buttons rather than a flex row, for the same reason
+     as .state: a flex <td> is not a table cell any more. */
   .actions {
-    display: flex;
-    gap: 6px;
-    justify-content: flex-end;
-    flex-wrap: wrap;
+    text-align: right;
   }
 
   .actions button {
-    padding: 4px 8px;
-    font-size: 12px;
+    padding: 4px 9px;
+    font-size: 13px;
+    margin: 2px 0 2px 4px;
+  }
+
+  /* Edit is each row's main action, but four filled buttons in one column
+     shout over the one that sends something. Outlined instead. */
+  .actions button.primary {
+    background: none;
+    color: var(--signal);
+    border-color: var(--signal);
+  }
+
+  .actions button.primary:hover:not(:disabled) {
+    background: var(--accent-dim);
   }
 
   .rename {
@@ -310,32 +327,31 @@
   }
 
   .rename:hover:not(:disabled) {
-    border-color: var(--line);
+    border-color: var(--line-strong);
   }
 
   input {
     font: inherit;
     color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--accent);
+    background: var(--field);
+    border: 1px solid var(--signal);
     border-radius: var(--radius);
     padding: 4px 6px;
     width: 16ch;
   }
 
-  .state {
-    display: flex;
-    gap: 6px;
-    align-items: center;
+  /* Not display: flex -- that takes the <td> out of table layout, and its
+     bottom rule then stops lining up with the rest of the row. */
+  .state > * {
+    margin-right: 6px;
   }
 
+  /* Status, not labels: round, tinted, sentence case -- as in the top bar. */
   .tag {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    padding: 2px 5px;
-    border-radius: 3px;
-    border: 1px solid currentColor;
+    font-size: 12px;
+    padding: 1px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
   }
   .tag.ok {
     color: var(--ok);
@@ -343,13 +359,11 @@
   .tag.boot {
     color: var(--warn);
   }
-  .tag.editing {
-    color: var(--accent);
-    border-color: currentColor;
-  }
-
   .tag.active {
-    color: var(--accent);
+    color: var(--signal);
+  }
+  .tag.editing {
+    color: var(--pick);
   }
 
   .muted {
@@ -360,16 +374,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-top: 12px;
-    font-size: 12px;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 14px;
+    font-size: 13px;
   }
 
   .banner.error {
-    margin: 0 0 12px;
-    padding: 8px 10px;
+    margin: 0 0 14px;
+    padding: 9px 12px;
     border-radius: var(--radius);
-    background: color-mix(in srgb, var(--error) 16%, var(--panel));
-    font-size: 12px;
+    border-left: 3px solid var(--error);
+    background: color-mix(in srgb, var(--error) 10%, var(--panel));
+    font-size: 13px;
   }
 
   .confirm {
@@ -377,18 +394,19 @@
     inset: 0;
     display: grid;
     place-content: center;
-    gap: 16px;
-    background: color-mix(in srgb, var(--bg) 80%, transparent);
+    gap: 14px;
+    background: color-mix(in srgb, var(--bg) 78%, transparent);
     padding: 24px;
   }
 
   .confirm p {
-    background: var(--panel);
+    background: var(--panel-raised);
     border: 1px solid var(--line);
     border-radius: var(--radius);
-    padding: 20px;
+    padding: 22px;
     margin: 0;
     max-width: 44ch;
+    box-shadow: 0 18px 40px -18px rgb(0 0 0 / 0.8);
   }
 
   .confirm div {

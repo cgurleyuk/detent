@@ -26,7 +26,7 @@
 
 <header>
   <div class="identity">
-    <strong>detent</strong>
+    <strong class="wordmark">detent</strong>
     {#if session.status === "connected" && info}
       <span class="dot ok" title="connected"></span>
       <!-- Which board, then which unit. A firmware built before board_name
@@ -49,7 +49,7 @@
 
   {#if session.status === "connected" && info}
     <div class="facts">
-      <span>mode <strong>{info.activeMode}</strong></span>
+      <span>layer <strong>{info.activeMode}</strong></span>
       <span>{slotLabel}</span>
       {#if !info.storageOk}
         <span class="tag warn" title="the firmware image has grown into the config region">
@@ -74,17 +74,15 @@
     </div>
   {/if}
 
-  <div class="actions">
-    {#if session.status === "connected"}
+  <!-- Connecting lives on the page below while nothing is connected, as
+       its one call to action; this bar only carries what to do with a board
+       you already have. -->
+  {#if session.status === "connected"}
+    <div class="actions">
       <button onclick={() => session.reload()} disabled={session.busy}>Re-read</button>
       <button onclick={() => session.disconnect()}>Disconnect</button>
-    {:else}
-      <button class="primary" onclick={() => session.connect()} disabled={!supported}>
-        Connect
-      </button>
-      <button onclick={() => session.connectMock()}>Try a simulated board</button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </header>
 
 {#if !supported}
@@ -104,8 +102,10 @@
   header {
     display: flex;
     align-items: center;
-    gap: 20px;
-    padding: 10px 16px;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    min-height: 52px;
+    padding: 8px 20px;
     background: var(--panel);
     border-bottom: 1px solid var(--line);
   }
@@ -113,14 +113,26 @@
   .identity {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 9px;
+  }
+
+  .wordmark {
+    font-size: 17px;
+    letter-spacing: -0.01em;
+    margin-right: 6px;
   }
 
   .facts {
     display: flex;
     align-items: center;
-    gap: 14px;
+    flex-wrap: wrap;
+    gap: 6px 14px;
     color: var(--muted);
+    font-size: 13px;
+  }
+
+  .facts strong {
+    color: var(--text);
   }
 
   .actions {
@@ -129,6 +141,7 @@
     gap: 8px;
   }
 
+  /* An LED, not a bullet: lit when there is a board, dark when there is not. */
   .dot {
     width: 8px;
     height: 8px;
@@ -137,6 +150,7 @@
   }
   .dot.ok {
     background: var(--ok);
+    box-shadow: 0 0 8px var(--ok);
   }
   .dot.off {
     background: var(--line);
@@ -146,7 +160,7 @@
   }
 
   .model {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text);
   }
 
@@ -159,34 +173,34 @@
     color: var(--muted);
   }
 
+  /* Status, not labels: round, tinted, sentence case. */
   .tag {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    border: 1px solid currentColor;
+    font-size: 12px;
+    padding: 1px 9px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 12%, transparent);
   }
   .tag.mock {
-    color: var(--accent);
+    color: var(--muted);
   }
   .tag.warn {
     color: var(--warn);
   }
+  /* Unsaved edits are the thing being edited, so they wear its colour. */
   .tag.dirty {
-    color: var(--accent);
+    color: var(--pick);
   }
   .tag.editing {
-    color: var(--accent);
+    color: var(--signal);
   }
 
   .banner {
     margin: 0;
-    padding: 10px 16px;
+    padding: 10px 20px;
     border-bottom: 1px solid var(--line);
   }
   .banner.error {
-    background: color-mix(in srgb, var(--error) 14%, var(--panel));
+    background: color-mix(in srgb, var(--error) 12%, var(--panel));
     color: var(--text);
   }
 </style>

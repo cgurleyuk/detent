@@ -38,7 +38,7 @@
         onclick={() => (session.viewMode = m)}
         title={m === 0 ? "the HID layer" : "the MIDI layer"}
       >
-        mode {m}
+        layer {m}
         {#if session.target.kind === "live" && session.info?.activeMode === m}
           <!-- Which layer is live is a fact about the running config. Editing a
                stored profile, it would be pointing at a different config. -->
@@ -73,70 +73,74 @@
    */
   .bindings {
     display: grid;
-    grid-template-columns: 168px minmax(340px, 420px) minmax(380px, 1fr);
-    gap: 16px;
+    grid-template-columns: 150px minmax(360px, 440px) minmax(360px, 1fr);
+    gap: 20px;
     align-items: start;
   }
 
   .rail {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
     position: sticky;
-    top: 16px;
+    top: 20px;
   }
 
   .cap {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    font-size: 12px;
     color: var(--muted);
-    padding: 0 8px 6px;
+    padding: 0 10px 4px;
   }
 
   .rail button {
     text-align: left;
     background: none;
     border-color: transparent;
-    padding: 7px 10px;
+    padding: 8px 10px;
   }
 
   .rail button:hover:not(:disabled) {
     background: var(--panel);
+    border-color: var(--line);
   }
 
+  /* The layer the board is showing, marked in the board's colour. */
   .rail button.active {
     background: var(--accent-dim);
-    border-color: var(--accent);
+    border-color: transparent;
+    box-shadow: inset 2px 0 0 var(--signal);
+    color: var(--signal);
+    font-weight: 700;
   }
 
   .live {
     color: var(--ok);
     font-size: 9px;
     vertical-align: middle;
+    margin-left: 2px;
   }
 
   .detail {
     min-width: 0;
   }
 
+  /* An invitation, not a card: there is nothing in it yet. */
   .placeholder {
-    background: var(--panel);
-    border: 1px dashed var(--line);
-    border-radius: var(--radius);
-    padding: 16px;
+    border: 1.5px dashed var(--line);
+    border-radius: var(--radius-cap);
+    padding: 20px;
     color: var(--muted);
   }
 
   .placeholder h2 {
-    margin: 0 0 4px;
-    font-size: 15px;
+    margin: 0 0 6px;
+    font-size: 16px;
     color: var(--text);
   }
 
   .placeholder p {
     margin: 0;
-    font-size: 12px;
+    font-size: 13px;
     max-width: 40ch;
   }
 

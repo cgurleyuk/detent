@@ -8,11 +8,14 @@
    * and the layer switcher -- the other three have no use for either.
    */
   import Backup from "./ui/Backup.svelte";
+  import BlankBoard from "./ui/BlankBoard.svelte";
   import BindingsPage from "./ui/BindingsPage.svelte";
   import DeviceBar from "./ui/DeviceBar.svelte";
   import MacroEditor from "./ui/MacroEditor.svelte";
   import SlotManager from "./ui/SlotManager.svelte";
   import WriteBar from "./ui/WriteBar.svelte";
+  import { forgetSeating } from "./ui/Keypad.svelte";
+  import { webhidSupported } from "./proto/webhid";
   import type { Table } from "./config/cells";
   import { session } from "./state.svelte";
 
@@ -47,8 +50,14 @@
   $effect(() => {
     // Disconnecting should not leave the editor pointing at a config that is
     // no longer there.
-    if (session.status !== "connected") selected = null;
+    if (session.status !== "connected") {
+      selected = null;
+      // The next board to arrive is a new one, so its caps settle again.
+      forgetSeating();
+    }
   });
+
+  const supported = webhidSupported();
 
   $effect(() => {
     // Nor should switching to another config: the same cell in a different
@@ -103,19 +112,27 @@
     <WriteBar />
   </main>
 {:else}
-  <main class="app">
-    <div class="empty">
+  <!-- Before a board is connected, the page is the board with nothing on it:
+       the thing you are about to configure, at the size of a hero. -->
+  <main class="hero">
+    <div class="pitch">
       <h1>Configure your detent</h1>
       <p>
-        Connect the board over USB and pick it from the browser's device chooser.
-        Nothing is written to it until you ask.
+        Choose what each key and both knobs do, build macros, and keep up to
+        four profiles on the board. Connect it over USB and pick it from the
+        browser's device chooser. Nothing is written until you ask.
       </p>
+      <div class="go">
+        <button class="primary" onclick={() => session.connect()} disabled={!supported}>
+          Connect a board
+        </button>
+        <button onclick={() => session.connectMock()}>Try a simulated one</button>
+      </div>
       <p class="muted">
-        No board to hand? <button onclick={() => session.connectMock()}>
-          Try a simulated one
-        </button> — it behaves exactly like the firmware, refusals included.
+        The simulated board behaves exactly like the firmware, refusals included.
       </p>
     </div>
+    <BlankBoard />
   </main>
 {/if}
 
@@ -123,10 +140,10 @@
   .app {
     max-width: 1320px;
     margin: 0 auto;
-    padding: 16px 16px 32px;
+    padding: 20px 20px 40px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 18px;
   }
 
   /*
@@ -141,7 +158,7 @@
   .tabs-inner {
     max-width: 1320px;
     margin: 0 auto;
-    padding: 0 16px;
+    padding: 0 20px;
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
@@ -152,9 +169,9 @@
   .tabs button {
     background: none;
     border: none;
-    border-bottom: 2px solid transparent;
+    border-bottom: 3px solid transparent;
     border-radius: 0;
-    padding: 10px 14px;
+    padding: 10px 14px 9px;
     color: var(--muted);
   }
 
@@ -164,7 +181,8 @@
 
   .tabs button.active {
     color: var(--text);
-    border-bottom-color: var(--accent);
+    font-weight: 700;
+    border-bottom-color: var(--signal);
   }
 
   /* The three pages that are a single card. A slots table or a macro step row
@@ -173,17 +191,61 @@
     max-width: 1000px;
   }
 
-  .empty {
-    padding: 48px 8px;
-    max-width: 520px;
+  /*
+   * Words on the left, the board on the right, both vertically centred on
+   * the first screen. The board's column is capped so it stays the size of
+   * an object on a desk rather than a poster.
+   */
+  .hero {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: clamp(32px, 9vh, 96px) 20px 48px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(280px, 440px);
+    gap: clamp(32px, 6vw, 88px);
+    align-items: center;
   }
 
-  .empty h1 {
-    font-size: 22px;
-    margin: 0 0 12px;
+  .pitch {
+    max-width: 46ch;
+  }
+
+  h1 {
+    font-size: clamp(30px, 4.2vw, 44px);
+    line-height: 1.08;
+    letter-spacing: -0.015em;
+    margin: 0 0 18px;
+  }
+
+  .pitch p {
+    margin: 0 0 22px;
+    font-size: 15px;
+    line-height: 1.6;
+  }
+
+  .go {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .go button {
+    padding: 10px 18px;
+  }
+
+  .pitch p.muted {
+    font-size: 12px;
+    margin: 0;
   }
 
   .muted {
     color: var(--muted);
+  }
+
+  @media (max-width: 760px) {
+    .hero {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>
